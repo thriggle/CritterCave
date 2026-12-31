@@ -115,6 +115,8 @@ export function moveCritterToward(cave: Cave, critter: Critter, goalNodeId: stri
       critter.location.chamberId = critter.location.movingToChamberId;
       critter.location.movingToChamberId = null;
       critter.location.travelProgress = 0;
+      critter.location.pathQueue = [];
+      return critter.location.chamberId === goalNodeId;
     } else {
       return false;
     }
@@ -1279,9 +1281,14 @@ export function stepCritterNeedsAndWork(state: GameState): void {
       critter.needs.hunger < HUNGER_EAT_THRESHOLD && critter.carriedRations.length === 0;
 
     if (wantsWakeRefill || urgentHungryFetch) {
+      const pendingNodeId = critter.location.movingToChamberId;
+      const foodSearchOrigin =
+        pendingNodeId && (pendingNodeId === 'SURFACE' || cave.chambers[pendingNodeId])
+          ? pendingNodeId
+          : critter.location.chamberId;
       const foodSrc = findNearestEdibleFoodSourceForCritter(
         cave,
-        critter.location.chamberId,
+        foodSearchOrigin,
         critter
       );
       if (foodSrc) {
