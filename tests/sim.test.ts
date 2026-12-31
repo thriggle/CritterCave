@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BASELINE_SURVIVAL_GRUBS,
+  DEFAULT_INTRO_QUICKSTART_POINTS,
   EMERGENCY_ESCAPE_SINGE_DAMAGE,
   GRUB_SPORES_BONUS_GRUBS
 } from '../src/data/constants';
+import { getIntroLootPointCost, INTRO_LOOT_CATALOG } from '../src/data/introMap';
 import { stepSimulationMany } from '../src/sim/engine';
 import { moveCritterToward } from '../src/sim/needs';
 import { getChamberSmokeWorkMultiplier, stepCaveEnvironment } from '../src/sim/environment';
@@ -170,6 +172,56 @@ describe('Burning Village Intro & Generational Lineage Escape', () => {
     expect(shaman.needs.health).toBe(100 - EMERGENCY_ESCAPE_SINGE_DAMAGE);
     expect(state.progression.facts).toContain('fire_pit');
     expect(state.progression.tablets['tablet_1'].found).toBe(false);
+  });
+
+  it('enforces the Quick Start point-buy budget derived from actionCost + slotCost', () => {
+    expect(DEFAULT_INTRO_QUICKSTART_POINTS).toBe(6);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.trapped_critter)).toBe(2);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.draconic_tablet)).toBe(3);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.grub_spores)).toBe(2);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.ember_jar)).toBe(2);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.extra_eggs)).toBe(2);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.shiny_trinkets)).toBe(2);
+    expect(getIntroLootPointCost(INTRO_LOOT_CATALOG.inscribed_tablet)).toBe(2);
+
+    // 3 standard items = 6 pts (allowed)
+    const okSix = startQuickStartDay1(createTitleGameState(111), [
+      'grub_spores',
+      'ember_jar',
+      'trapped_critter'
+    ]);
+    expect(okSix.ok).toBe(true);
+
+    // Draconic Tablet (3) + 1 standard item (2) = 5 pts (allowed)
+    const okTablet = startQuickStartDay1(createTitleGameState(112), [
+      'draconic_tablet',
+      'trapped_critter'
+    ]);
+    expect(okTablet.ok).toBe(true);
+
+    // Draconic Tablet (3) + 2 standard items (4) = 7 pts (rejected, even if <= 3 slots)
+    const overTablet = startQuickStartDay1(createTitleGameState(113), [
+      'draconic_tablet',
+      'ember_jar',
+      'trapped_critter'
+    ]);
+    expect(overTablet.ok).toBe(false);
+    if (!overTablet.ok) {
+      expect(overTablet.error).toContain('7 points');
+      expect(overTablet.error).toContain('limit is 6');
+    }
+
+    // 4 standard items (incl. 0-slot trapped_critter) = 8 pts (rejected)
+    const overFour = startQuickStartDay1(createTitleGameState(114), [
+      'grub_spores',
+      'ember_jar',
+      'extra_eggs',
+      'trapped_critter'
+    ]);
+    expect(overFour.ok).toBe(false);
+    if (!overFour.ok) {
+      expect(overFour.error).toContain('8 points');
+    }
   });
 });
 

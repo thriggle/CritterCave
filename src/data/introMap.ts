@@ -10,6 +10,10 @@ export interface IntroLootDefinition {
   day1Impact: string;
 }
 
+export function getIntroLootPointCost(def: IntroLootDefinition): number {
+  return def.actionCost + def.slotCost;
+}
+
 export const INTRO_LOOT_CATALOG: Record<IntroLootId, IntroLootDefinition> = {
   extra_eggs: {
     id: 'extra_eggs',

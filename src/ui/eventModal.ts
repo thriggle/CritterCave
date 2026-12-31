@@ -1,5 +1,5 @@
-import { DEFAULT_INTRO_CARRY_CAPACITY } from '../data/constants';
-import { INTRO_LOOT_CATALOG } from '../data/introMap';
+import { DEFAULT_INTRO_QUICKSTART_POINTS } from '../data/constants';
+import { getIntroLootPointCost, INTRO_LOOT_CATALOG } from '../data/introMap';
 import { FACT_CATALOG, NOTION_CATALOG } from '../data/progression';
 import { hasAutosave } from '../persistence/saveLoad';
 import { getShamanContemplationCandidates } from '../sim/jobs';
@@ -23,12 +23,13 @@ export function renderBackdropModalHtml(
   // 1. Title Screen & Quick Start Loadout Draft
   if (state.phase === 'title') {
     if (quickStartOpen) {
-      const usedSlots = draftSelection.reduce(
-        (sum, id) => sum + INTRO_LOOT_CATALOG[id].slotCost,
+      const usedPoints = draftSelection.reduce(
+        (sum, id) => sum + getIntroLootPointCost(INTRO_LOOT_CATALOG[id]),
         0
       );
       const cards = ALL_LOOT_IDS.map((id) => {
         const def = INTRO_LOOT_CATALOG[id];
+        const pointCost = getIntroLootPointCost(def);
         const isSelected = draftSelection.includes(id);
         return `
           <div
@@ -38,7 +39,7 @@ export function renderBackdropModalHtml(
           >
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <strong style="color:#ffe29a;">${def.name}</strong>
-              <span class="badge">${def.slotCost} Slot${def.slotCost !== 1 ? 's' : ''}</span>
+              <span class="badge" title="${def.actionCost}T + ${def.slotCost}S">${pointCost} pt${pointCost !== 1 ? 's' : ''}</span>
             </div>
             <div class="small-note">${def.day1Impact}</div>
           </div>
@@ -49,11 +50,11 @@ export function renderBackdropModalHtml(
         <div class="dialog-card">
           <h2 class="dialog-title">Quick Start — Draft Day 1 Loadout</h2>
           <p class="dialog-lead">
-            Your Shaman always carries <strong>1 Sacred Critter Egg (0 slots)</strong>. Pick up to <strong>${DEFAULT_INTRO_CARRY_CAPACITY} carry slots</strong> of village salvage:
+            Your Shaman always carries <strong>1 Sacred Critter Egg (0 pts)</strong>. Spend up to <strong>${DEFAULT_INTRO_QUICKSTART_POINTS} points</strong> on village salvage:
           </p>
           <div>
-            <span class="badge ${usedSlots > DEFAULT_INTRO_CARRY_CAPACITY ? 'badge-danger' : 'badge-pos'}">
-              Selected Slots: ${usedSlots} / ${DEFAULT_INTRO_CARRY_CAPACITY}
+            <span class="badge ${usedPoints > DEFAULT_INTRO_QUICKSTART_POINTS ? 'badge-danger' : 'badge-pos'}">
+              Selected Points: ${usedPoints} / ${DEFAULT_INTRO_QUICKSTART_POINTS}
             </span>
           </div>
           <div class="draft-grid">${cards}</div>
@@ -62,7 +63,7 @@ export function renderBackdropModalHtml(
             <button
               data-action="confirm-quickstart"
               class="btn-primary"
-              ${usedSlots > DEFAULT_INTRO_CARRY_CAPACITY ? 'disabled' : ''}
+              ${usedPoints > DEFAULT_INTRO_QUICKSTART_POINTS ? 'disabled' : ''}
             >
               ⛰ Enter Sanctuary Hollow (Day 1)
             </button>
@@ -83,7 +84,7 @@ export function renderBackdropModalHtml(
             🔥 Play Intro: The Burning Village
           </button>
           <button data-action="open-quickstart" class="btn-teal" style="padding:9px 14px;">
-            ⚡ Quick Start (Draft 3-Slot Loadout)
+            ⚡ Quick Start (Draft ${DEFAULT_INTRO_QUICKSTART_POINTS}-Point Loadout)
           </button>
           ${
             autosaveAvailable

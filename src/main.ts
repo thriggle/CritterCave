@@ -3,13 +3,13 @@ import './styles.css';
 import { audioManager, AudioPrefs } from './audio/audioManager';
 import {
   AUTOSAVE_INTERVAL_MS,
-  DEFAULT_INTRO_CARRY_CAPACITY,
+  DEFAULT_INTRO_QUICKSTART_POINTS,
   TICKS_PER_SECOND_1X,
   TICKS_PER_SECOND_2X,
   WORLD_HEIGHT,
   WORLD_WIDTH
 } from './data/constants';
-import { INTRO_LOOT_CATALOG } from './data/introMap';
+import { getIntroLootPointCost, INTRO_LOOT_CATALOG } from './data/introMap';
 import { DevToolkitController, initDevToolkit } from './devtools/studio';
 import {
   downloadSaveFile,
@@ -385,11 +385,14 @@ class CritterCaveApp {
         if (this.draftSelection.includes(id)) {
           this.draftSelection = this.draftSelection.filter((x) => x !== id);
         } else {
-          const currentSlots = this.draftSelection.reduce(
-            (s, x) => s + INTRO_LOOT_CATALOG[x].slotCost,
+          const currentPoints = this.draftSelection.reduce(
+            (s, x) => s + getIntroLootPointCost(INTRO_LOOT_CATALOG[x]),
             0
           );
-          if (currentSlots + INTRO_LOOT_CATALOG[id].slotCost <= DEFAULT_INTRO_CARRY_CAPACITY) {
+          if (
+            currentPoints + getIntroLootPointCost(INTRO_LOOT_CATALOG[id]) <=
+            DEFAULT_INTRO_QUICKSTART_POINTS
+          ) {
             this.draftSelection = [...this.draftSelection, id];
           }
         }
