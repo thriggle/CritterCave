@@ -4,6 +4,7 @@ import { audioManager, AudioPrefs } from './audio/audioManager';
 import {
   AUTOSAVE_INTERVAL_MS,
   DEFAULT_INTRO_QUICKSTART_POINTS,
+  STARTER_CHAMBER_POS,
   TICKS_PER_SECOND_1X,
   TICKS_PER_SECOND_2X,
   WORLD_HEIGHT,
@@ -17,7 +18,7 @@ import {
   loadAutosave,
   saveAutosave
 } from './persistence/saveLoad';
-import { CanvasHost } from './render/canvasHost';
+import { CanvasHost, MOBILE_BREAKPOINT_PX } from './render/canvasHost';
 import {
   DigInteractionTool,
   hitTestCaveScene,
@@ -115,7 +116,11 @@ import {
 import { patchHtmlContent } from './ui/domPatch';
 import { renderBackdropModalHtml } from './ui/eventModal';
 import { renderTopLeftHudHtml, renderTopRightHudHtml } from './ui/hud';
-import { renderInspectorHtml } from './ui/inspector';
+import {
+  InspectorSheetState,
+  renderDigToolBannerHtml,
+  renderInspectorHtml
+} from './ui/inspector';
 import {
   ActiveBottomModal,
   DEFAULT_ROSTER_COLUMN_PREFS,
@@ -156,10 +161,16 @@ class CritterCaveApp {
   private quickStartOpen = false;
   private contemplationOpen = false;
   private audioPopoverOpen = false;
+  private mobileMenuOpen = false;
+  private resourcePopoverOpen = false;
+  private inspectorSheetState: InspectorSheetState = 'closed';
   private draftSelection: IntroLootId[] = ['grub_spores', 'ember_jar'];
   private lastActionError: string | null = null;
   private pendingCollapseChamberId: string | null = null;
   private lastAutosaveLabel = 'not yet';
+  private wasCompact = window.innerWidth < MOBILE_BREAKPOINT_PX;
+  private sheetDragStartY: number | null = null;
+  private suppressNextSheetClick = false;
 
   private accumulatorSec = 0;
   private lastFrameMs = performance.now();
@@ -172,6 +183,7 @@ class CritterCaveApp {
 
   private elTopLeft = document.getElementById('hud-top-left')!;
   private elTopRight = document.getElementById('hud-top-right')!;
+  private elDigBanner = document.getElementById('dig-tool-banner')!;
   private elInspector = document.getElementById('inspector-drawer')!;
   private elBottomBar = document.getElementById('hud-bottom-bar')!;
   private elSystemModal = document.getElementById('system-panel-modal')!;
@@ -181,13 +193,15 @@ class CritterCaveApp {
   constructor() {
     const canvas = document.getElementById('world-canvas') as HTMLCanvasElement;
     this.host = new CanvasHost(canvas, {
-      onWorldClick: (worldPos) => this.handleCanvasClick(worldPos),
+      onWorldClick: (worldPos, _screenPos, pointerType) =>
+        this.handleCanvasClick(worldPos, pointerType),
       onWorldHover: () => {},
       onRightClick: () => {
         this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
         this.syncDom(true);
       }
     });
+    this.wasCompact = this.isCompactViewport();
 
     this.devToolkit = initDevToolkit({
       getState: () => this.state,
@@ -228,10 +242,36 @@ class CritterCaveApp {
   private bindUiDelegation(): void {
     const overlay = document.getElementById('ui-overlay')!;
 
-    overlay.addEventListener('mousedown', () => {
+    overlay.addEventListener('pointerdown', (e) => {
       this.isPointerDownInUi = true;
+      const bar = (e.target as HTMLElement | null)?.closest('.inspector-sheet-bar');
+      if (bar && !(e.target as HTMLElement | null)?.closest('[data-action="close-inspector"]')) {
+        this.sheetDragStartY = e.clientY;
+        this.suppressNextSheetClick = false;
+      }
     });
-    const releasePointerInUi = (): void => {
+    const releasePointerInUi = (e?: Event): void => {
+      if (this.sheetDragStartY !== null && e && 'clientY' in e) {
+        const dy = (e as PointerEvent).clientY - this.sheetDragStartY;
+        this.sheetDragStartY = null;
+        if (Math.abs(dy) >= 28) {
+          this.suppressNextSheetClick = true;
+          if (dy < 0) {
+            this.inspectorSheetState = 'expanded';
+          } else if (this.inspectorSheetState === 'expanded') {
+            this.inspectorSheetState = 'peek';
+          } else {
+            this.inspectorSheetState = 'closed';
+          }
+          this.syncDom(true);
+          window.setTimeout(() => {
+            this.suppressNextSheetClick = false;
+          }, 0);
+        }
+      } else if (e?.type === 'pointercancel' || e?.type === 'blur') {
+        this.sheetDragStartY = null;
+      }
+
       if (!this.isPointerDownInUi) return;
       this.isPointerDownInUi = false;
       this.pendingDeferredSync = true;
@@ -244,9 +284,20 @@ class CritterCaveApp {
         }
       }, 0);
     };
-    window.addEventListener('mouseup', releasePointerInUi);
+    window.addEventListener('pointerup', releasePointerInUi);
     window.addEventListener('pointercancel', releasePointerInUi);
     window.addEventListener('blur', releasePointerInUi);
+
+    window.addEventListener('resize', () => {
+      const compactNow = this.isCompactViewport();
+      if (compactNow !== this.wasCompact) {
+        this.wasCompact = compactNow;
+        this.mobileMenuOpen = false;
+        this.resourcePopoverOpen = false;
+        this.audioPopoverOpen = false;
+        this.syncDom(true);
+      }
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F9') {
@@ -274,6 +325,10 @@ class CritterCaveApp {
         }
         if (this.audioPopoverOpen) {
           this.audioPopoverOpen = false;
+        } else if (this.mobileMenuOpen) {
+          this.mobileMenuOpen = false;
+        } else if (this.resourcePopoverOpen) {
+          this.resourcePopoverOpen = false;
         } else if (this.digTool.mode !== 'none') {
           this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
         } else if (this.pendingCollapseChamberId !== null) {
@@ -284,6 +339,8 @@ class CritterCaveApp {
           this.contemplationOpen = false;
         } else if (this.activeModal !== 'none') {
           this.activeModal = 'none';
+        } else if (this.isCompactViewport() && this.inspectorSheetState !== 'closed') {
+          this.inspectorSheetState = 'closed';
         }
         this.syncDom(true);
       } else if (e.key === ' ' && this.state.phase === 'playing') {
@@ -322,16 +379,35 @@ class CritterCaveApp {
       if (muteBtn) {
         const prefs = audioManager.getPrefs();
         const effectiveMuted = prefs.muted || prefs.masterVolume <= 0.001;
-        muteBtn.textContent = effectiveMuted ? '🔇' : '🔊';
+        const inMobileMenu = Boolean(muteBtn.closest('.mobile-menu-popover'));
+        muteBtn.textContent = inMobileMenu
+          ? effectiveMuted
+            ? '🔇 Muted'
+            : '🔊 Sound On'
+          : effectiveMuted
+            ? '🔇'
+            : '🔊';
         muteBtn.classList.toggle('btn-active', effectiveMuted);
       }
     });
 
     window.addEventListener('pointerdown', (e) => {
-      if (!this.audioPopoverOpen) return;
+      if (!this.audioPopoverOpen && !this.mobileMenuOpen && !this.resourcePopoverOpen) return;
       const targetEl = e.target as HTMLElement | null;
-      if (!targetEl?.closest('.audio-control-group')) {
+      let changed = false;
+      if (this.audioPopoverOpen && !targetEl?.closest('.audio-control-group')) {
         this.audioPopoverOpen = false;
+        changed = true;
+      }
+      if (this.mobileMenuOpen && !targetEl?.closest('.mobile-menu-group')) {
+        this.mobileMenuOpen = false;
+        changed = true;
+      }
+      if (this.resourcePopoverOpen && !targetEl?.closest('#hud-top-left')) {
+        this.resourcePopoverOpen = false;
+        changed = true;
+      }
+      if (changed) {
         this.syncDom(true);
       }
     });
@@ -359,7 +435,35 @@ class CritterCaveApp {
         this.audioPopoverOpen = !this.audioPopoverOpen;
         break;
       }
+      case 'toggle-mobile-menu': {
+        this.mobileMenuOpen = !this.mobileMenuOpen;
+        if (this.mobileMenuOpen) {
+          this.resourcePopoverOpen = false;
+        }
+        break;
+      }
+      case 'toggle-resource-popover': {
+        this.resourcePopoverOpen = !this.resourcePopoverOpen;
+        if (this.resourcePopoverOpen) {
+          this.mobileMenuOpen = false;
+        }
+        break;
+      }
+      case 'toggle-inspector-sheet': {
+        if (this.suppressNextSheetClick) {
+          this.suppressNextSheetClick = false;
+          break;
+        }
+        this.inspectorSheetState =
+          this.inspectorSheetState === 'expanded' ? 'peek' : 'expanded';
+        break;
+      }
+      case 'close-inspector': {
+        this.inspectorSheetState = 'closed';
+        break;
+      }
       case 'toggle-devtools': {
+        this.mobileMenuOpen = false;
         this.devToolkit.toggle();
         break;
       }
@@ -367,7 +471,10 @@ class CritterCaveApp {
         this.state = startBurningVillageIntro(this.state);
         audioManager.resetDeltas(this.state);
         audioManager.playUiTap();
-        this.host.fitWorld(1120, 720);
+        this.mobileMenuOpen = false;
+        this.resourcePopoverOpen = false;
+        this.inspectorSheetState = 'closed';
+        this.fitCameraForCurrentScene(true);
         break;
       }
       case 'open-quickstart': {
@@ -405,7 +512,8 @@ class CritterCaveApp {
           audioManager.resetDeltas(this.state);
           audioManager.playUiTap();
           this.quickStartOpen = false;
-          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.inspectorSheetState = 'closed';
+          this.fitCameraForCurrentScene(true);
           this.triggerAutosave();
         } else {
           this.lastActionError = res.error;
@@ -418,7 +526,8 @@ class CritterCaveApp {
           this.state = res.saveFile.state;
           audioManager.resetDeltas(this.state);
           audioManager.playUiTap();
-          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.inspectorSheetState = 'closed';
+          this.fitCameraForCurrentScene(true);
         } else {
           alert(`Could not load autosave: ${res.error}`);
         }
@@ -428,7 +537,8 @@ class CritterCaveApp {
         this.state = startFallenCaveEscapeIntro(this.state);
         audioManager.resetDeltas(this.state);
         audioManager.playUiTap();
-        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        this.inspectorSheetState = 'closed';
+        this.fitCameraForCurrentScene(true);
         break;
       }
       case 'return-title': {
@@ -436,6 +546,9 @@ class CritterCaveApp {
         audioManager.resetDeltas(this.state);
         this.quickStartOpen = false;
         this.audioPopoverOpen = false;
+        this.mobileMenuOpen = false;
+        this.resourcePopoverOpen = false;
+        this.inspectorSheetState = 'closed';
         this.pendingCollapseChamberId = null;
         break;
       }
@@ -446,7 +559,8 @@ class CritterCaveApp {
           audioManager.playUiTap();
           if (prevPhase === 'intro' && this.state.phase === 'playing') {
             audioManager.resetDeltas(this.state);
-            this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+            this.inspectorSheetState = 'closed';
+            this.fitCameraForCurrentScene(true);
             this.triggerAutosave();
           }
         }
@@ -458,7 +572,8 @@ class CritterCaveApp {
         audioManager.playUiTap();
         if (prevPhase === 'intro' && this.state.phase === 'playing') {
           audioManager.resetDeltas(this.state);
-          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.inspectorSheetState = 'closed';
+          this.fitCameraForCurrentScene(true);
           this.triggerAutosave();
         }
         break;
@@ -467,7 +582,10 @@ class CritterCaveApp {
         this.state = completeIntroToDay1(this.state, true);
         audioManager.resetDeltas(this.state);
         audioManager.playUiTap();
-        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        this.mobileMenuOpen = false;
+        this.resourcePopoverOpen = false;
+        this.inspectorSheetState = 'closed';
+        this.fitCameraForCurrentScene(true);
         this.triggerAutosave();
         break;
       }
@@ -483,18 +601,21 @@ class CritterCaveApp {
         this.state.activeView = this.state.activeView === 'cave' ? 'world' : 'cave';
         this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
         this.pendingCollapseChamberId = null;
+        this.inspectorSheetState = 'closed';
         audioManager.playUiTap();
         break;
       }
       case 'fit-camera': {
-        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        this.fitCameraForCurrentScene(this.state.activeView === 'cave');
         break;
       }
       case 'export-save': {
+        this.mobileMenuOpen = false;
         downloadSaveFile(this.state);
         break;
       }
       case 'import-save': {
+        this.mobileMenuOpen = false;
         this.fileInput.value = '';
         this.fileInput.click();
         break;
@@ -502,6 +623,8 @@ class CritterCaveApp {
       case 'toggle-modal': {
         const targetModal = (data.modal ?? 'none') as ActiveBottomModal;
         this.activeModal = this.activeModal === targetModal ? 'none' : targetModal;
+        this.mobileMenuOpen = false;
+        this.resourcePopoverOpen = false;
         if (this.activeModal !== 'log') {
           this.selectedLogId = null;
         }
@@ -524,6 +647,7 @@ class CritterCaveApp {
         if (eType && eId) {
           this.state.activeView = eType === 'worldNode' ? 'world' : 'cave';
           this.state.selectedEntity = { type: eType, id: eId };
+          this.inspectorSheetState = 'peek';
           this.pendingCollapseChamberId = null;
           this.activeModal = 'none';
           this.selectedLogId = null;
@@ -552,6 +676,7 @@ class CritterCaveApp {
         break;
       }
       case 'open-shaman-contemplation': {
+        this.resourcePopoverOpen = false;
         this.contemplationOpen = true;
         break;
       }
@@ -617,21 +742,25 @@ class CritterCaveApp {
               originChamberId: targetId,
               digSize: 'small'
             };
+            this.inspectorSheetState = 'closed';
             break;
           }
           case 'focus_surface_forage': {
             this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
             this.state.selectedEntity = { type: 'surface', id: 'SURFACE' };
+            this.inspectorSheetState = 'peek';
             break;
           }
           case 'focus_empty_chamber_build':
           case 'focus_egg_nest': {
             this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
             this.state.selectedEntity = { type: 'chamber', id: targetId };
+            this.inspectorSheetState = 'peek';
             break;
           }
           case 'open_shamans_mind': {
             this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+            this.inspectorSheetState = 'closed';
             this.activeModal = 'mind';
             break;
           }
@@ -776,6 +905,7 @@ class CritterCaveApp {
         const firstId = Object.keys(cave?.chambers ?? {})[0];
         if (firstId) {
           this.state.selectedEntity = { type: 'chamber', id: firstId };
+          this.inspectorSheetState = 'peek';
           this.pendingCollapseChamberId = null;
         }
         break;
@@ -783,6 +913,7 @@ class CritterCaveApp {
       case 'focus-critter': {
         if (data.critterId) {
           this.state.selectedEntity = { type: 'critter', id: data.critterId };
+          this.inspectorSheetState = 'peek';
           this.pendingCollapseChamberId = null;
           this.activeModal = 'none';
         }
@@ -870,11 +1001,13 @@ class CritterCaveApp {
         break;
       }
       case 'rally-defenders': {
+        this.resourcePopoverOpen = false;
         const res = rallyDefenders(this.state);
         if (!res.ok) this.lastActionError = res.error;
         break;
       }
       case 'open-raid-parley': {
+        this.resourcePopoverOpen = false;
         const raid = data.raidId ? this.state.raids?.[data.raidId] : undefined;
         if (raid) {
           const opts = getRaidParleyOptions(this.state, raid);
@@ -909,6 +1042,9 @@ class CritterCaveApp {
       case 'start-freeform-dig': {
         if (data.chamberId) {
           this.pendingCollapseChamberId = null;
+          this.mobileMenuOpen = false;
+          this.resourcePopoverOpen = false;
+          this.inspectorSheetState = 'closed';
           this.digTool = {
             mode: 'freeform_dig',
             originChamberId: data.chamberId,
@@ -932,6 +1068,9 @@ class CritterCaveApp {
       case 'start-cross-tunnel': {
         if (data.chamberId) {
           this.pendingCollapseChamberId = null;
+          this.mobileMenuOpen = false;
+          this.resourcePopoverOpen = false;
+          this.inspectorSheetState = 'closed';
           this.digTool = {
             mode: 'cross_tunnel',
             originChamberId: data.chamberId,
@@ -1093,6 +1232,9 @@ class CritterCaveApp {
           const res = collapseChamber(this.state, data.chamberId);
           if (res.ok) {
             this.pendingCollapseChamberId = null;
+            if (!this.state.selectedEntity) {
+              this.inspectorSheetState = 'closed';
+            }
             if (this.digTool.originChamberId === data.chamberId) {
               this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
             }
@@ -1113,6 +1255,9 @@ class CritterCaveApp {
           });
           this.pendingCollapseChamberId = null;
           if (res.ok) {
+            if (!this.state.selectedEntity) {
+              this.inspectorSheetState = 'closed';
+            }
             if (this.digTool.originChamberId === data.chamberId) {
               this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
             }
@@ -1328,13 +1473,58 @@ class CritterCaveApp {
     }
   }
 
-  private handleCanvasClick(worldPos: Point2D): void {
+  private isCompactViewport(): boolean {
+    return this.host.width < MOBILE_BREAKPOINT_PX;
+  }
+
+  private fitCameraForCurrentScene(focusStarter = false): void {
+    if (this.state.phase === 'intro') {
+      this.host.fitWorld(1120, 720);
+      if (this.isCompactViewport() && this.state.intro) {
+        const focusNode =
+          this.state.intro.nodes[this.state.intro.playerNodeId];
+        if (focusNode) {
+          this.host.focusWorldPoint(focusNode.pos.x, focusNode.pos.y, 0.56);
+        }
+      }
+      return;
+    }
+
+    this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+    if (
+      focusStarter &&
+      this.isCompactViewport() &&
+      this.state.phase === 'playing' &&
+      this.state.activeView === 'cave'
+    ) {
+      const cave = this.state.caves[this.state.activeCaveId];
+      const starter = cave
+        ? cave.chambers['chamber_starter'] ?? Object.values(cave.chambers)[0]
+        : undefined;
+      const targetPos = starter?.pos ?? STARTER_CHAMBER_POS;
+      this.host.focusWorldPoint(targetPos.x, targetPos.y, 0.72);
+    }
+  }
+
+  private getTouchHitPadding(pointerType?: string): number {
+    const isTouchLike = pointerType === 'touch' || (this.isCompactViewport() && pointerType !== 'mouse');
+    if (!isTouchLike) return 0;
+    const minTouchWorldR = 22 / Math.max(0.45, this.host.camera.scale);
+    return Math.max(0, Math.min(24, minTouchWorldR - 16));
+  }
+
+  private handleCanvasClick(worldPos: Point2D, pointerType?: string): void {
     this.lastActionError = null;
     this.pendingCollapseChamberId = null;
+    const hitPaddingWorld = this.getTouchHitPadding(pointerType);
 
     if (this.state.phase === 'intro' && this.state.intro) {
-      const hitNodeId = hitTestIntroNode(this.state.intro, worldPos);
-      if (!hitNodeId) return;
+      const hitNodeId = hitTestIntroNode(this.state.intro, worldPos, hitPaddingWorld);
+      if (!hitNodeId) {
+        this.inspectorSheetState = 'closed';
+        this.syncDom(true);
+        return;
+      }
       const prevPhase = this.state.phase;
       if (this.state.intro.movingToNodeId) {
         this.state = beginIntroMove(this.state, hitNodeId);
@@ -1345,8 +1535,11 @@ class CritterCaveApp {
       }
       if (prevPhase === 'intro' && this.state.phase === 'playing') {
         audioManager.resetDeltas(this.state);
-        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        this.inspectorSheetState = 'closed';
+        this.fitCameraForCurrentScene(true);
         this.triggerAutosave();
+      } else {
+        this.inspectorSheetState = 'peek';
       }
       this.syncDom(true);
       return;
@@ -1355,8 +1548,9 @@ class CritterCaveApp {
     if (this.state.phase !== 'playing') return;
 
     if (this.state.activeView === 'world') {
-      const hitWorld = hitTestWorldNode(this.state, worldPos);
+      const hitWorld = hitTestWorldNode(this.state, worldPos, hitPaddingWorld);
       this.state.selectedEntity = hitWorld ? { type: 'worldNode', id: hitWorld } : null;
+      this.inspectorSheetState = hitWorld ? 'peek' : 'closed';
       this.syncDom(true);
       return;
     }
@@ -1366,7 +1560,7 @@ class CritterCaveApp {
 
     // Active Dig Tool interaction
     if (this.digTool.mode === 'freeform_dig' && this.digTool.originChamberId) {
-      const hit = hitTestCaveScene(cave, this.state.critters, worldPos);
+      const hit = hitTestCaveScene(cave, this.state.critters, worldPos, hitPaddingWorld);
       if (hit?.type === 'pocket') {
         const res = planPocketChamberDig(this.state, hit.id, this.digTool.originChamberId);
         if (res.ok) {
@@ -1396,7 +1590,7 @@ class CritterCaveApp {
     }
 
     if (this.digTool.mode === 'cross_tunnel' && this.digTool.originChamberId) {
-      const hit = hitTestCaveScene(cave, this.state.critters, worldPos);
+      const hit = hitTestCaveScene(cave, this.state.critters, worldPos, hitPaddingWorld);
       if (hit?.type === 'chamber') {
         const res = connectExistingChambers(
           this.state,
@@ -1414,8 +1608,9 @@ class CritterCaveApp {
     }
 
     // Standard selection hit-testing
-    const hit = hitTestCaveScene(cave, this.state.critters, worldPos);
+    const hit = hitTestCaveScene(cave, this.state.critters, worldPos, hitPaddingWorld);
     this.state.selectedEntity = hit;
+    this.inspectorSheetState = hit ? 'peek' : 'closed';
     this.syncDom(true);
   }
 
@@ -1434,7 +1629,10 @@ class CritterCaveApp {
     this.pendingCollapseChamberId = null;
     this.activeModal = 'none';
     this.quickStartOpen = false;
-    this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+    this.mobileMenuOpen = false;
+    this.resourcePopoverOpen = false;
+    this.inspectorSheetState = 'closed';
+    this.fitCameraForCurrentScene(true);
     this.syncDom(true);
   }
 
@@ -1465,7 +1663,16 @@ class CritterCaveApp {
     if (!force && this.isPointerDownInUi) return;
     this.pendingDeferredSync = false;
 
-    this.patchElement('topLeft', this.elTopLeft, renderTopLeftHudHtml(this.state));
+    const compact = this.isCompactViewport();
+
+    this.patchElement(
+      'topLeft',
+      this.elTopLeft,
+      renderTopLeftHudHtml(this.state, {
+        compact,
+        resourcePopoverOpen: this.resourcePopoverOpen
+      })
+    );
     this.patchElement(
       'topRight',
       this.elTopRight,
@@ -1473,8 +1680,31 @@ class CritterCaveApp {
         this.state,
         this.lastAutosaveLabel,
         audioManager.getPrefs(),
-        this.audioPopoverOpen
+        this.audioPopoverOpen,
+        {
+          compact,
+          mobileMenuOpen: this.mobileMenuOpen
+        }
       )
+    );
+    this.patchElement(
+      'digBanner',
+      this.elDigBanner,
+      compact
+        ? renderDigToolBannerHtml(this.state, this.digTool, this.lastActionError)
+        : ''
+    );
+    this.elInspector.classList.toggle(
+      'sheet-closed',
+      compact && this.inspectorSheetState === 'closed'
+    );
+    this.elInspector.classList.toggle(
+      'sheet-peek',
+      compact && this.inspectorSheetState === 'peek'
+    );
+    this.elInspector.classList.toggle(
+      'sheet-expanded',
+      compact && this.inspectorSheetState === 'expanded'
     );
     this.patchElement(
       'inspector',
@@ -1483,7 +1713,11 @@ class CritterCaveApp {
         this.state,
         this.digTool,
         this.lastActionError,
-        this.pendingCollapseChamberId
+        this.pendingCollapseChamberId,
+        {
+          compact,
+          sheetState: this.inspectorSheetState
+        }
       )
     );
     this.patchElement(
@@ -1526,7 +1760,8 @@ class CritterCaveApp {
       if (res.arrived) {
         if (prevPhase === 'intro' && this.state.phase === 'playing') {
           audioManager.resetDeltas(this.state);
-          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.inspectorSheetState = 'closed';
+          this.fitCameraForCurrentScene(true);
           this.triggerAutosave();
         }
         this.syncDom(true);

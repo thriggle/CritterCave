@@ -193,7 +193,107 @@ function renderSlotCraftingBenchHtml(
   `;
 }
 
+export type InspectorSheetState = 'closed' | 'peek' | 'expanded';
+
+export interface InspectorRenderOptions {
+  compact?: boolean;
+  sheetState?: InspectorSheetState;
+}
+
+export function renderDigToolBannerHtml(
+  state: GameState,
+  digTool: DigInteractionTool,
+  lastActionError: string | null
+): string {
+  if (
+    state.phase !== 'playing' ||
+    state.activeView !== 'cave' ||
+    digTool.mode === 'none' ||
+    !digTool.originChamberId
+  ) {
+    return '';
+  }
+
+  const canLarge = state.progression.facts.includes('large_chambers');
+  const instruction =
+    digTool.mode === 'freeform_dig'
+      ? 'Tap cave to place chamber'
+      : 'Tap target chamber';
+
+  const sizeToggleHtml =
+    digTool.mode === 'freeform_dig' && canLarge
+      ? `
+        <div class="dig-banner-sizes">
+          <button
+            data-action="set-dig-size"
+            data-dig-size="small"
+            class="${digTool.digSize === 'small' ? 'btn-active' : ''}"
+          >Small</button>
+          <button
+            data-action="set-dig-size"
+            data-dig-size="large"
+            class="${digTool.digSize === 'large' ? 'btn-active' : ''}"
+          >Large</button>
+        </div>
+      `
+      : '';
+
+  const errHtml = lastActionError
+    ? `<div class="dig-banner-error">${lastActionError}</div>`
+    : '';
+
+  return `
+    <div class="dig-banner-main">
+      <span class="dig-banner-text">${digTool.mode === 'freeform_dig' ? '⛏' : '🔗'} ${instruction}</span>
+      ${sizeToggleHtml}
+      <button data-action="cancel-dig-tool" class="btn-danger dig-banner-cancel">Cancel</button>
+    </div>
+    ${errHtml}
+  `;
+}
+
 export function renderInspectorHtml(
+  state: GameState,
+  digTool: DigInteractionTool,
+  lastActionError: string | null,
+  pendingCollapseChamberId: string | null = null,
+  options?: InspectorRenderOptions
+): string {
+  const bodyHtml = renderInspectorInnerHtml(
+    state,
+    digTool,
+    lastActionError,
+    pendingCollapseChamberId
+  );
+  if (!bodyHtml || !options?.compact) return bodyHtml;
+
+  const isExpanded = options.sheetState === 'expanded';
+  return `
+    <div class="inspector-sheet-bar">
+      <button
+        type="button"
+        class="sheet-handle-btn"
+        data-action="toggle-inspector-sheet"
+        aria-expanded="${isExpanded}"
+        aria-label="${isExpanded ? 'Collapse inspector sheet' : 'Expand inspector sheet'}"
+      >
+        <span class="sheet-grip" aria-hidden="true"></span>
+        <span class="sheet-handle-label">${isExpanded ? '▾ Less' : '▴ More'}</span>
+      </button>
+      <button
+        type="button"
+        class="sheet-close-btn"
+        data-action="close-inspector"
+        aria-label="Close inspector"
+      >✕</button>
+    </div>
+    <div class="inspector-sheet-body">
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function renderInspectorInnerHtml(
   state: GameState,
   digTool: DigInteractionTool,
   lastActionError: string | null,

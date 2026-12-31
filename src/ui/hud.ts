@@ -28,8 +28,24 @@ function isShamanStaffedInWorkshop(cave: Cave, critters: Critter[]): boolean {
   });
 }
 
-export function renderTopLeftHudHtml(state: GameState): string {
+export interface TopLeftHudOptions {
+  compact?: boolean;
+  resourcePopoverOpen?: boolean;
+}
+
+export interface TopRightHudOptions {
+  compact?: boolean;
+  mobileMenuOpen?: boolean;
+}
+
+export function renderTopLeftHudHtml(
+  state: GameState,
+  options?: TopLeftHudOptions
+): string {
   if (state.phase === 'title') return '';
+
+  const compact = options?.compact ?? false;
+  const resourcePopoverOpen = options?.resourcePopoverOpen ?? false;
 
   if (state.phase === 'intro' && state.intro) {
     const intro = state.intro;
@@ -42,6 +58,58 @@ export function renderTopLeftHudHtml(state: GameState): string {
       intro.setting === 'fallen_cave'
         ? `Collapsing Warren Escape • Gen ${state.lineage.generation}`
         : 'The Burning Village • Tactical Escape';
+
+    if (compact) {
+      const shortTitle =
+        intro.setting === 'fallen_cave' ? `Escape G${state.lineage.generation}` : 'Village Escape';
+      return `
+        <button
+          type="button"
+          class="resource-summary-bar"
+          data-action="toggle-resource-popover"
+          aria-expanded="${resourcePopoverOpen}"
+          aria-label="Toggle escape details"
+        >
+          <span class="resource-chip cave-title">${shortTitle}</span>
+          <span class="badge ${turnsLeft <= 2 ? 'badge-danger' : 'badge-neg'}">T ${turnsLeft}/${intro.maxTurns}</span>
+          <span class="badge">Slots ${intro.usedSlots}/${intro.carryCapacity}</span>
+          ${
+            intro.rescuedCritters > 0
+              ? `<span class="badge badge-pos">+${intro.rescuedCritters}</span>`
+              : ''
+          }
+          <span class="resource-chevron" aria-hidden="true">${resourcePopoverOpen ? '▴' : '▾'}</span>
+        </button>
+        ${
+          resourcePopoverOpen
+            ? `
+              <div class="resource-popover" role="region" aria-label="Escape status details">
+                <div class="hud-title-row">
+                  <span class="cave-title">${title}</span>
+                  <span class="badge ${turnsLeft <= 2 ? 'badge-danger' : 'badge-neg'}">
+                    Turns Left: ${turnsLeft} / ${intro.maxTurns}
+                  </span>
+                  <span class="badge">
+                    Carry Slots: ${intro.usedSlots} / ${intro.carryCapacity}
+                  </span>
+                  ${
+                    intro.rescuedCritters > 0
+                      ? `<span class="badge badge-pos">+${intro.rescuedCritters} Rescued Companion</span>`
+                      : ''
+                  }
+                </div>
+                <div class="small-note" style="margin-bottom:4px;">
+                  <strong>Carrying:</strong> ${itemsText}
+                </div>
+                <div class="small-note" style="color:#ffd89c;">
+                  ${intro.statusMessage}
+                </div>
+              </div>
+            `
+            : `<div class="intro-status-line">${intro.statusMessage}</div>`
+        }
+      `;
+    }
 
     return `
       <div class="hud-title-row">
@@ -194,6 +262,110 @@ export function renderTopLeftHudHtml(state: GameState): string {
     `;
   }
 
+  if (compact) {
+    const hasAlert = starvingCount > 0 || looseFood > 0 || Boolean(ponderingBadgeHtml);
+    const compactDelta = netDelta > 0 ? `+${netDelta.toFixed(1)}` : netDelta.toFixed(1);
+    const threatColor = cave.revealedToOutsiders && raidThreat >= 15 ? '#ff9f80' : '#a8e6c1';
+    return `
+      <button
+        type="button"
+        class="resource-summary-bar"
+        data-action="toggle-resource-popover"
+        aria-expanded="${resourcePopoverOpen}"
+        aria-label="Toggle full resource breakdown"
+      >
+        <span class="resource-chip">
+          <span class="stat-label">Food</span>
+          <span class="stat-val">${totalFood}</span>
+          <span class="badge ${netDelta >= 0 ? 'badge-pos' : 'badge-neg'} resource-delta">${compactDelta}/d</span>
+        </span>
+        <span class="resource-chip">
+          <span class="stat-label">Pop</span>
+          <span class="stat-val">${critters.length}/${beds}</span>
+        </span>
+        <span class="resource-chip">
+          <span class="stat-label">Mat</span>
+          <span class="stat-val">${totalMat}</span>
+        </span>
+        <span class="resource-chip">
+          <span class="stat-label">Thr</span>
+          <span class="stat-val" style="color:${threatColor}">${raidThreat}</span>
+        </span>
+        ${hasAlert ? `<span class="resource-alert-dot ${starvingCount > 0 ? 'danger' : ''}" aria-hidden="true"></span>` : ''}
+        <span class="resource-chevron" aria-hidden="true">${resourcePopoverOpen ? '▴' : '▾'}</span>
+      </button>
+      ${
+        resourcePopoverOpen
+          ? `
+            <div class="resource-popover" role="region" aria-label="Resource breakdown">
+              <div class="hud-title-row">
+                <span class="cave-title">${cave.name}</span>
+                <span class="badge ${netDelta >= 0 ? 'badge-pos' : 'badge-neg'}">
+                  Food ${deltaSign}/d • ${reserveLabel} left
+                </span>
+                ${ponderingBadgeHtml}
+                ${
+                  looseFood > 0
+                    ? `<span class="badge badge-neg">${looseFood} Unstored Food</span>`
+                    : ''
+                }
+                ${
+                  starvingCount > 0
+                    ? `<span class="badge badge-danger">⚠ ${starvingCount} Starving!</span>`
+                    : ''
+                }
+              </div>
+              <div class="hud-stats-grid">
+                <div class="stat-chip">
+                  <span class="stat-label">Food:</span>
+                  <span class="stat-val">${totalFood}</span>
+                  <span class="muted">(${grubs}g ${berries}b ${meat}m${sweetroot > 0 ? ` ${sweetroot}h` : ''})</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Pop / Beds:</span>
+                  <span class="stat-val">${critters.length} / ${beds}</span>
+                  <span class="muted">(${eggCount} Eggs)</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Bulk:</span>
+                  <span class="stat-val">${Math.floor(cave.storageUsedBulk)} / ${cave.storageCapBulk}</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Materials:</span>
+                  <span class="stat-val">${totalMat}</span>
+                  <span class="muted">(Stn ${stone} • Wd ${wood} • Cly ${clay}${vines > 0 ? ` • Vin ${vines}` : ''})</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Treasure:</span>
+                  <span class="stat-val">${totalTrs}</span>
+                  <span class="muted">(Cu ${copper} • Au ${gold})</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Vis:</span>
+                  <span class="stat-val">${cave.metrics.visibility}</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Wealth:</span>
+                  <span class="stat-val">${cave.metrics.wealth}</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Rep:</span>
+                  <span class="stat-val">${cave.metrics.reputation}</span>
+                </div>
+                <div class="stat-chip">
+                  <span class="stat-label">Threat:</span>
+                  <span class="stat-val" style="color:${threatColor}">${raidThreat}</span>
+                  <span class="muted">${cave.revealedToOutsiders ? '(Seen)' : '(Hidden)'}</span>
+                </div>
+              </div>
+            </div>
+          `
+          : ''
+      }
+      ${raidBannerHtml}
+    `;
+  }
+
   return `
     <div class="hud-title-row">
       <span class="cave-title">${cave.name}</span>
@@ -259,14 +431,62 @@ export function renderTopLeftHudHtml(state: GameState): string {
   `;
 }
 
+function renderAudioSlidersHtml(prefs: AudioPrefs): string {
+  const masterPct = Math.round(prefs.masterVolume * 100);
+  const musicPct = Math.round(prefs.musicVolume * 100);
+  const ambientPct = Math.round(prefs.ambientVolume * 100);
+
+  return `
+    <label class="audio-slider-row">
+      <span class="audio-slider-label">
+        <span>Master</span>
+        <span data-audio-val="masterVolume">${masterPct}%</span>
+      </span>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value="${masterPct}"
+        data-audio-slider="masterVolume"
+      />
+    </label>
+    <label class="audio-slider-row">
+      <span class="audio-slider-label">
+        <span>Music</span>
+        <span data-audio-val="musicVolume">${musicPct}%</span>
+      </span>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value="${musicPct}"
+        data-audio-slider="musicVolume"
+      />
+    </label>
+    <label class="audio-slider-row">
+      <span class="audio-slider-label">
+        <span>Ambience</span>
+        <span data-audio-val="ambientVolume">${ambientPct}%</span>
+      </span>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value="${ambientPct}"
+        data-audio-slider="ambientVolume"
+      />
+    </label>
+  `;
+}
+
 function renderAudioControlsHtml(
   prefs: AudioPrefs,
   popoverOpen: boolean
 ): string {
   const effectiveMuted = prefs.muted || prefs.masterVolume <= 0.001;
-  const masterPct = Math.round(prefs.masterVolume * 100);
-  const musicPct = Math.round(prefs.musicVolume * 100);
-  const ambientPct = Math.round(prefs.ambientVolume * 100);
 
   return `
     <div class="audio-control-group">
@@ -288,48 +508,7 @@ function renderAudioControlsHtml(
           ? `
             <div class="audio-popover" role="group" aria-label="Audio volume controls">
               <div class="audio-popover-title">Audio Levels</div>
-              <label class="audio-slider-row">
-                <span class="audio-slider-label">
-                  <span>Master</span>
-                  <span data-audio-val="masterVolume">${masterPct}%</span>
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="${masterPct}"
-                  data-audio-slider="masterVolume"
-                />
-              </label>
-              <label class="audio-slider-row">
-                <span class="audio-slider-label">
-                  <span>Music</span>
-                  <span data-audio-val="musicVolume">${musicPct}%</span>
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="${musicPct}"
-                  data-audio-slider="musicVolume"
-                />
-              </label>
-              <label class="audio-slider-row">
-                <span class="audio-slider-label">
-                  <span>Ambience</span>
-                  <span data-audio-val="ambientVolume">${ambientPct}%</span>
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="${ambientPct}"
-                  data-audio-slider="ambientVolume"
-                />
-              </label>
+              ${renderAudioSlidersHtml(prefs)}
             </div>
           `
           : ''
@@ -342,9 +521,109 @@ export function renderTopRightHudHtml(
   state: GameState,
   lastAutosaveLabel: string,
   audioPrefs: AudioPrefs = DEFAULT_AUDIO_PREFS,
-  audioPopoverOpen = false
+  audioPopoverOpen = false,
+  options?: TopRightHudOptions
 ): string {
   if (state.phase === 'title') return '';
+
+  const compact = options?.compact ?? false;
+  const mobileMenuOpen = options?.mobileMenuOpen ?? false;
+  const effectiveMuted = audioPrefs.muted || audioPrefs.masterVolume <= 0.001;
+
+  if (compact) {
+    const audioMenuSection = `
+      <div class="mobile-menu-section">
+        <div class="mobile-menu-audio-header">
+          <span class="audio-popover-title" style="border:none;padding:0;">Audio Levels</span>
+          <button
+            data-action="toggle-audio-mute"
+            class="${effectiveMuted ? 'btn-active' : ''}"
+            aria-label="${effectiveMuted ? 'Unmute audio' : 'Mute audio'}"
+          >${effectiveMuted ? '🔇 Muted' : '🔊 Sound On'}</button>
+        </div>
+        ${renderAudioSlidersHtml(audioPrefs)}
+      </div>
+    `;
+
+    if (state.phase === 'intro') {
+      return `
+        <div class="control-row mobile-top-row">
+          <button data-action="intro-emergency-exit" class="btn-danger mobile-intro-exit" title="Scramble out immediately (drops 1 item & singes health)">
+            Scramble Escape Now
+          </button>
+          <div class="mobile-menu-group">
+            <button
+              data-action="toggle-mobile-menu"
+              class="mobile-menu-btn ${mobileMenuOpen ? 'btn-active' : ''}"
+              aria-label="Open menu"
+              aria-expanded="${mobileMenuOpen}"
+            >☰</button>
+            ${
+              mobileMenuOpen
+                ? `
+                  <div class="mobile-menu-popover" role="menu" aria-label="Game menu">
+                    <div class="mobile-menu-actions">
+                      <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit">🛠 Forge<span class="hotkey-hint"> (F9)</span></button>
+                      <button data-action="export-save">Export .json</button>
+                      <button data-action="import-save">Import .json</button>
+                    </div>
+                    ${audioMenuSection}
+                  </div>
+                `
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    const dayTick = state.tick % TICKS_PER_DAY;
+    const dayPct = Math.floor((dayTick / TICKS_PER_DAY) * 100);
+    const tipsOn = state.tutorial?.enabled ?? false;
+
+    return `
+      <div class="control-row mobile-top-row">
+        <span class="badge mobile-day-badge ${state.speed === 0 ? 'badge-neg' : ''}" title="Day ${state.day} (${dayPct}%)">
+          D${state.day} ${dayPct}%${state.speed === 0 ? ' • ⏸' : ''}
+        </span>
+        <button data-action="set-speed" data-speed="0" class="mobile-icon-btn ${state.speed === 0 ? 'btn-active' : ''}" aria-label="Pause">⏸</button>
+        <button data-action="set-speed" data-speed="1" class="mobile-icon-btn ${state.speed === 1 ? 'btn-active' : ''}" aria-label="1x speed">1x</button>
+        <button data-action="set-speed" data-speed="2" class="mobile-icon-btn ${state.speed === 2 ? 'btn-active' : ''}" aria-label="2x speed">2x</button>
+        <button data-action="toggle-view" class="btn-teal mobile-view-btn" aria-label="${state.activeView === 'cave' ? 'World Map' : 'Cave View'}">
+          ${state.activeView === 'cave' ? '🗺<span class="btn-label-wide"> World</span>' : '⛰<span class="btn-label-wide"> Cave</span>'}
+        </button>
+        <button data-action="fit-camera" class="mobile-icon-btn" title="Re-center camera" aria-label="Re-center camera">⌖</button>
+        <div class="mobile-menu-group">
+          <button
+            data-action="toggle-mobile-menu"
+            class="mobile-menu-btn ${mobileMenuOpen ? 'btn-active' : ''}"
+            aria-label="Open menu"
+            aria-expanded="${mobileMenuOpen}"
+          >☰</button>
+          ${
+            mobileMenuOpen
+              ? `
+                <div class="mobile-menu-popover" role="menu" aria-label="Game menu">
+                  <div class="mobile-menu-actions">
+                    <button
+                      data-action="toggle-tutorial"
+                      class="${tipsOn ? 'btn-active' : ''}"
+                      title="Toggle guided tutorial milestone prompts"
+                    >📖 Tips: ${tipsOn ? 'ON' : 'OFF'}</button>
+                    <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit">🛠 Forge<span class="hotkey-hint"> (F9)</span></button>
+                    <button data-action="export-save">Export Save</button>
+                    <button data-action="import-save">Import Save</button>
+                  </div>
+                  <div class="small-note mobile-autosave-note">Autosave: ${lastAutosaveLabel}</div>
+                  ${audioMenuSection}
+                </div>
+              `
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  }
 
   const audioControlsHtml = renderAudioControlsHtml(audioPrefs, audioPopoverOpen);
 
@@ -356,7 +635,7 @@ export function renderTopRightHudHtml(
         </button>
         <button data-action="export-save">Export .json</button>
         <button data-action="import-save">Import .json</button>
-        <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge (F9)</button>
+        <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge<span class="hotkey-hint"> (F9)</span></button>
         ${audioControlsHtml}
       </div>
     `;
@@ -383,7 +662,7 @@ export function renderTopRightHudHtml(
         class="${tipsOn ? 'btn-active' : ''}"
         title="Toggle guided tutorial milestone prompts"
       >📖 Tips</button>
-      <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge (F9)</button>
+      <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge<span class="hotkey-hint"> (F9)</span></button>
       ${audioControlsHtml}
     </div>
     <div class="control-row">

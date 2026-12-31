@@ -299,16 +299,20 @@ export function renderBottomBarHtml(
   return `
     <div class="bottom-tabs">
       <button data-action="toggle-modal" data-modal="mind" class="${activeModal === 'mind' ? 'btn-active' : ''}">
-        🧠 Shaman's Mind (${notionCount} Notions${ideaCount > 0 ? ` • ${ideaCount} Ideas` : ''} • ${state.progression.facts.length} Facts)
+        <span class="tab-label-long">🧠 Shaman's Mind (${notionCount} Notions${ideaCount > 0 ? ` • ${ideaCount} Ideas` : ''} • ${state.progression.facts.length} Facts)</span>
+        <span class="tab-label-short">🧠 Mind [${notionCount}]</span>
       </button>
       <button data-action="toggle-modal" data-modal="missions" class="${activeModal === 'missions' ? 'btn-active' : ''}">
-        🧭 Missions (${missionCount} Active)
+        <span class="tab-label-long">🧭 Missions (${missionCount} Active)</span>
+        <span class="tab-label-short">🧭 Missions [${missionCount}]</span>
       </button>
       <button data-action="toggle-modal" data-modal="roster" class="${activeModal === 'roster' ? 'btn-active' : ''}">
-        🦎 Critter Roster (${critterCount})
+        <span class="tab-label-long">🦎 Critter Roster (${critterCount})</span>
+        <span class="tab-label-short">🦎 Roster [${critterCount}]</span>
       </button>
       <button data-action="toggle-modal" data-modal="log" class="${activeModal === 'log' ? 'btn-active' : ''}">
-        📜 Chronicle
+        <span class="tab-label-long">📜 Chronicle</span>
+        <span class="tab-label-short">📜 Log</span>
       </button>
     </div>
     <div
@@ -1086,7 +1090,7 @@ export function renderSystemModalHtml(
         </div>
       </div>
       ${columnPickerHtml}
-      <div style="overflow-x:auto;">
+      <div class="roster-table-wrap">
         <table class="roster-table">
           <thead>
             <tr>
