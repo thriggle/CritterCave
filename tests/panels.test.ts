@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { TICKS_PER_DAY } from '../src/data/constants';
+import { getItemDef } from '../src/data/items';
+import { t } from '../src/data/strings';
 import { toggleAllCrittersBreeding, toggleCritterBreeding } from '../src/sim/breeding';
 import { createCritterEntity, createTitleGameState } from '../src/sim/factory';
 import { stepHatchlingMaturation } from '../src/sim/incubation';
@@ -56,8 +58,8 @@ describe('Critter Roster Courtship Toggle', () => {
     expect(html).not.toContain('data-sort-col="courtship"');
     expect(html).not.toContain('data-action="toggle-critter-breeding"');
     expect(html).not.toContain('data-action="toggle-all-critter-breeding"');
-    expect(html).not.toContain('Courtship Allowed');
-    expect(html).not.toContain('Courtship Paused');
+    expect(html).not.toContain(t('common.courtshipAllowed'));
+    expect(html).not.toContain(t('common.courtshipPaused'));
     expect(toggleAllCrittersBreeding(state).ok).toBe(false);
   });
 
@@ -88,19 +90,19 @@ describe('Critter Roster Courtship Toggle', () => {
 
     const allowedHtml = renderSystemModalHtml(state, 'roster');
     expect(allowedHtml).toContain('data-sort-col="courtship"');
-    expect(allowedHtml).toContain('>Courtship</button>');
+    expect(allowedHtml).toContain(`>${t('panels.roster.col.courtship')}</button>`);
 
     const adultAllowedRow = getCritterRowHtml(allowedHtml, adult.id);
     expect(adultAllowedRow).toContain('data-action="toggle-critter-breeding"');
     expect(adultAllowedRow).toContain(`data-critter-id="${adult.id}"`);
     expect(adultAllowedRow).toContain('btn-active');
-    expect(adultAllowedRow).toContain('✓ Courtship Allowed');
+    expect(adultAllowedRow).toContain(t('common.courtshipAllowed'));
 
     const hatchlingAllowedRow = getCritterRowHtml(allowedHtml, hatchling.id);
     expect(hatchlingAllowedRow).toContain('data-action="toggle-critter-breeding"');
     expect(hatchlingAllowedRow).toContain(`data-critter-id="${hatchling.id}"`);
-    expect(hatchlingAllowedRow).toContain('✓ Courtship Allowed');
-    expect(hatchlingAllowedRow).toContain('upon maturing');
+    expect(hatchlingAllowedRow).toContain(t('common.courtshipAllowed'));
+    expect(hatchlingAllowedRow).toContain(t('common.courtshipTitleHatchlingAllowed'));
 
     const res = toggleCritterBreeding(state, adult.id);
     expect(res).toEqual({ ok: true, allowBreeding: false });
@@ -110,13 +112,13 @@ describe('Critter Roster Courtship Toggle', () => {
     const pausedHtml = renderSystemModalHtml(state, 'roster');
     const adultPausedRow = getCritterRowHtml(pausedHtml, adult.id);
     expect(adultPausedRow).toContain('data-action="toggle-critter-breeding"');
-    expect(adultPausedRow).toContain('✗ Courtship Paused');
+    expect(adultPausedRow).toContain(t('common.courtshipPaused'));
     const btnStart = adultPausedRow.indexOf('data-action="toggle-critter-breeding"');
     const btnEnd = adultPausedRow.indexOf('</button>', btnStart);
     expect(adultPausedRow.slice(btnStart, btnEnd)).not.toContain('btn-active');
 
     const hatchlingPausedRow = getCritterRowHtml(pausedHtml, hatchling.id);
-    expect(hatchlingPausedRow).toContain('✗ Courtship Paused');
+    expect(hatchlingPausedRow).toContain(t('common.courtshipPaused'));
 
     // Inspector also exposes the courtship toggle on juveniles
     state.selectedEntity = { type: 'critter', id: hatchling.id };
@@ -126,7 +128,7 @@ describe('Critter Roster Courtship Toggle', () => {
       null
     );
     expect(inspectorHtml).toContain('data-action="toggle-critter-breeding"');
-    expect(inspectorHtml).toContain('✗ Courtship Paused');
+    expect(inspectorHtml).toContain(t('common.courtshipPaused'));
 
     // Paused courtship preference carries over when the juvenile matures into a worker
     hatchling.growthProgress = 99.99;
@@ -172,8 +174,8 @@ describe('Critter Roster Courtship Toggle', () => {
     // All three living critters start allowed -> Pause All
     const allAllowedHtml = renderSystemModalHtml(state, 'roster');
     expect(allAllowedHtml).toContain('data-action="toggle-all-critter-breeding"');
-    expect(allAllowedHtml).toContain('Courtship: 3/3');
-    expect(allAllowedHtml).toContain('✗ Pause All Courtship');
+    expect(allAllowedHtml).toContain(t('panels.roster.courtshipCount', { allowed: 3, total: 3 }));
+    expect(allAllowedHtml).toContain(t('panels.roster.pauseAllBtn'));
 
     const pauseRes = toggleAllCrittersBreeding(state);
     expect(pauseRes).toEqual({ ok: true, allowBreeding: false, updatedCount: 3 });
@@ -183,14 +185,14 @@ describe('Critter Roster Courtship Toggle', () => {
     expect(deadAdult.allowBreeding).toBe(false);
 
     const allPausedHtml = renderSystemModalHtml(state, 'roster');
-    expect(allPausedHtml).toContain('Courtship: 0/3');
-    expect(allPausedHtml).toContain('✓ Allow All Courtship');
+    expect(allPausedHtml).toContain(t('panels.roster.courtshipCount', { allowed: 0, total: 3 }));
+    expect(allPausedHtml).toContain(t('panels.roster.allowAllBtn'));
 
     // Mixed state (1/3 allowed) -> Allow All brings everyone back to allowed
     worker.allowBreeding = true;
     const mixedHtml = renderSystemModalHtml(state, 'roster');
-    expect(mixedHtml).toContain('Courtship: 1/3');
-    expect(mixedHtml).toContain('✓ Allow All Courtship');
+    expect(mixedHtml).toContain(t('panels.roster.courtshipCount', { allowed: 1, total: 3 }));
+    expect(mixedHtml).toContain(t('panels.roster.allowAllBtn'));
 
     const allowRes = toggleAllCrittersBreeding(state);
     expect(allowRes).toEqual({ ok: true, allowBreeding: true, updatedCount: 3 });
@@ -299,7 +301,7 @@ describe('Critter Roster Column Sorting', () => {
       direction: 'asc'
     });
     expect(nameAscHtml).toContain('aria-sort="ascending"');
-    expect(nameAscHtml).toContain('>Name ▲</button>');
+    expect(nameAscHtml).toContain(`>${t('panels.roster.col.name')} ▲</button>`);
     expect(getOrderedRowCritterIds(nameAscHtml)).toEqual([worker.id, hatchling.id, shaman.id]);
 
     const nameDescHtml = renderSystemModalHtml(state, 'roster', null, null, undefined, {
@@ -307,7 +309,7 @@ describe('Critter Roster Column Sorting', () => {
       direction: 'desc'
     });
     expect(nameDescHtml).toContain('aria-sort="descending"');
-    expect(nameDescHtml).toContain('>Name ▼</button>');
+    expect(nameDescHtml).toContain(`>${t('panels.roster.col.name')} ▼</button>`);
     expect(getOrderedRowCritterIds(nameDescHtml)).toEqual([shaman.id, hatchling.id, worker.id]);
 
     // Default sort (hunger ascending)
@@ -385,7 +387,8 @@ describe('Critter Roster Column Sorting', () => {
       column: 'courtship',
       direction: 'desc'
     });
-    expect(lockedFallbackHtml).toContain('>Hunger ▲</button>');
+    expect(lockedFallbackHtml).toContain('aria-sort="ascending"');
+    expect(lockedFallbackHtml).toContain(`>${t('panels.roster.col.hunger')} ▲</button>`);
     expect(getOrderedRowCritterIds(lockedFallbackHtml)).toEqual([worker.id, hatchling.id, shaman.id]);
   });
 
@@ -501,10 +504,16 @@ describe('Critter Roster Column Sorting', () => {
       direction: 'desc'
     });
     expect(getOrderedRowCritterIds(equipDescHtml)).toEqual([elder.id, mid.id, young.id]);
+    const barkCapName = getItemDef('bark_cap')!.name;
+    const stonePickName = getItemDef('stone_pick')!.name;
     const elderEquipRow = getCritterRowHtml(equipDescHtml, elder.id);
-    expect(elderEquipRow).toContain('Padded Bark Cap, Knapped Stone Pick');
-    expect(elderEquipRow).toContain('Head: Padded Bark Cap • Main Hand: Knapped Stone Pick');
-    expect(getCritterRowHtml(equipDescHtml, young.id)).toContain('<span class="muted">—</span>');
+    expect(elderEquipRow).toContain(`${barkCapName}, ${stonePickName}`);
+    expect(elderEquipRow).toContain(
+      `${t('common.equipHead')}: ${barkCapName} • ${t('common.equipMainHand')}: ${stonePickName}`
+    );
+    expect(getCritterRowHtml(equipDescHtml, young.id)).toContain(
+      `<span class="muted">${t('common.dash')}</span>`
+    );
 
     // Domain skill column picker & sorting by effective domain skill (Elder: 4 base + 15 pick = 19 > Mid: 15 > Young: 0)
     const pickerHtml = renderSystemModalHtml(
@@ -520,12 +529,19 @@ describe('Critter Roster Column Sorting', () => {
     expect(pickerHtml).toContain('data-action="toggle-roster-domain-col"');
     expect(pickerHtml).toContain('data-domain="earth"');
     expect(pickerHtml).toContain('>✓ Earth</button>');
-    expect(pickerHtml).toContain('Columns (2 Skills)');
+    expect(pickerHtml).toContain(t('panels.roster.columnsBtn', { count: 2 }));
     expect(pickerHtml).toContain('data-sort-col="domain:earth"');
     expect(pickerHtml).toContain('data-sort-col="domain:arcane"');
+    expect(pickerHtml).toContain('aria-sort="descending"');
     expect(pickerHtml).toContain('>Earth ▼</button>');
     expect(getOrderedRowCritterIds(pickerHtml)).toEqual([elder.id, mid.id, young.id]);
-    expect(getCritterRowHtml(pickerHtml, elder.id)).toContain('title="Earth: 19 (base 4 + bonus)">19</td>');
+    expect(getCritterRowHtml(pickerHtml, elder.id)).toContain(
+      `title="${t('panels.roster.domainTitle', {
+        label: 'Earth',
+        val: 19,
+        bonus: t('panels.roster.domainBonus', { base: 4 })
+      })}">19</td>`
+    );
 
     // Hidden domain sort falls back cleanly to default hunger sort
     const hiddenSortHtml = renderSystemModalHtml(
@@ -538,6 +554,7 @@ describe('Critter Roster Column Sorting', () => {
       { visibleDomains: [], pickerOpen: false }
     );
     expect(hiddenSortHtml).not.toContain('data-sort-col="domain:earth"');
-    expect(hiddenSortHtml).toContain('>Hunger ▲</button>');
+    expect(hiddenSortHtml).toContain('aria-sort="ascending"');
+    expect(hiddenSortHtml).toContain(`>${t('panels.roster.col.hunger')} ▲</button>`);
   });
 });

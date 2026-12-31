@@ -1,3 +1,4 @@
+import { t } from '../data/strings';
 import { distance2D, Point2D } from '../sim/graph';
 import { GameState } from '../types/state';
 import { CanvasHost } from './canvasHost';
@@ -79,7 +80,7 @@ export function renderWorldScene(
       ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(180, 192, 208, 0.55)';
-      ctx.fillText('Uncharted Mist', node.pos.x, node.pos.y + 4);
+      ctx.fillText(t('render.world.unchartedMist'), node.pos.x, node.pos.y + 4);
       ctx.restore();
       continue;
     }

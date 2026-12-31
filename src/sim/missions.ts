@@ -10,10 +10,12 @@ import {
 import { getItemCategory, getItemDef, getItemSize, itemHasTag } from '../data/items';
 import { ForageChallenge, getMissionTable } from '../data/missions';
 import { NOTION_CATALOG } from '../data/progression';
+import { t } from '../data/strings';
 import {
   ActiveMission,
   ALL_FORAGE_CATEGORIES,
   Cave,
+  CognitiveDomain,
   Critter,
   ForageCategoryTag,
   GameEventChoice,
@@ -78,8 +80,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   gather: {
     type: 'gather',
     icon: '🌿',
-    label: 'Gather',
-    description: 'Forage hillside brush for grubs, berries, firewood, herbs, vines, and clay.',
+    get label() {
+      return t('sim.missions.meta.gather.label');
+    },
+    get description() {
+      return t('sim.missions.meta.gather.desc');
+    },
     requiredFact: 'foraging',
     maxSquadSize: 1,
     defaultTargetNodeId: 'world_nearby_woods',
@@ -95,8 +101,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   fish: {
     type: 'fish',
     icon: '🐟',
-    label: 'Fish',
-    description: 'Send 1–3 critters to creeks and pools for rich catches of fish, clay, and silt mud.',
+    get label() {
+      return t('sim.missions.meta.fish.label');
+    },
+    get description() {
+      return t('sim.missions.meta.fish.desc');
+    },
     requiredFact: 'fishing',
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
     defaultTargetNodeId: 'world_creek',
@@ -112,8 +122,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   hunt: {
     type: 'hunt',
     icon: '🏹',
-    label: 'Hunt',
-    description: 'Stalk woodland game with 1–3 hunters for generous meat and beast bones (ranged gear shines!).',
+    get label() {
+      return t('sim.missions.meta.hunt.label');
+    },
+    get description() {
+      return t('sim.missions.meta.hunt.desc');
+    },
     requiredFact: 'hunting',
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
     defaultTargetNodeId: 'world_nearby_woods',
@@ -129,8 +143,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   scout: {
     type: 'scout',
     icon: '👁',
-    label: 'Scout',
-    description: 'Chart mist-shrouded landmarks on the World Map using sneaking and awareness.',
+    get label() {
+      return t('sim.missions.meta.scout.label');
+    },
+    get description() {
+      return t('sim.missions.meta.scout.desc');
+    },
     requiredFact: 'scouting',
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
     defaultTargetNodeId: 'world_creek',
@@ -146,8 +164,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   capture: {
     type: 'capture',
     icon: '🪤',
-    label: 'Capture',
-    description: 'Snare wild quarry whole for huge meat, grub, and bone yields (future Animal Cages & pets!).',
+    get label() {
+      return t('sim.missions.meta.capture.label');
+    },
+    get description() {
+      return t('sim.missions.meta.capture.desc');
+    },
     requiredFact: 'capture',
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
     defaultTargetNodeId: 'world_nearby_woods',
@@ -163,8 +185,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   thieve: {
     type: 'thieve',
     icon: '🐾',
-    label: 'Thieve',
-    description: 'Stealth-focused pilfering of coins, glass, and metals with much lower hostility than open raids.',
+    get label() {
+      return t('sim.missions.meta.thieve.label');
+    },
+    get description() {
+      return t('sim.missions.meta.thieve.desc');
+    },
     requiredFact: 'thieving',
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
     defaultTargetNodeId: 'world_burned_ruins',
@@ -180,8 +206,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   raid: {
     type: 'raid',
     icon: '⚔',
-    label: 'Raid',
-    description: 'Armed assault on ruins, hamlets, or keeps for huge treasure hauls—spikes Visibility, Hostility, and reveals your cave!',
+    get label() {
+      return t('sim.missions.meta.raid.label');
+    },
+    get description() {
+      return t('sim.missions.meta.raid.desc');
+    },
     requiredFact: 'raiding',
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
     defaultTargetNodeId: 'world_burned_ruins',
@@ -197,8 +227,12 @@ export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
   extort: {
     type: 'extort',
     icon: '💬',
-    label: 'Extort',
-    description: 'Requires Crude Outsider Tongue. Intimidate villages or passing caravans into paying regular tribute.',
+    get label() {
+      return t('sim.missions.meta.extort.label');
+    },
+    get description() {
+      return t('sim.missions.meta.extort.desc');
+    },
     requiredFact: 'extortion',
     extraRequiredFacts: ['crude_language'],
     maxSquadSize: MISSION_MAX_SQUAD_SIZE,
@@ -304,14 +338,14 @@ export function dispatchRegionalMission(
   options: DispatchRegionalMissionOptions
 ): { ok: true; missionId: string } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
 
   const meta = MISSION_TYPE_META[options.type];
   const unlock = isMissionTypeUnlocked(state, options.type);
   if (!unlock.unlocked) {
     return {
       ok: false,
-      error: `${meta.label} requires discovering: ${unlock.missingFacts.join(', ')}.`
+      error: t('sim.missions.errorLocked', { label: meta.label, facts: unlock.missingFacts.join(', ') })
     };
   }
 
@@ -327,7 +361,7 @@ export function dispatchRegionalMission(
     if (!matching) {
       return {
         ok: false,
-        error: `No discovered ${meta.label.toLowerCase()} target yet — run a Scout mission first!`
+        error: t('sim.missions.errorNoTarget', { label: meta.label.toLowerCase() })
       };
     }
     targetNode = matching;
@@ -336,7 +370,7 @@ export function dispatchRegionalMission(
   if (meta.requiresDiscoveredTarget && !targetNode.discovered) {
     return {
       ok: false,
-      error: `${targetNode.name} has not been scouted yet — run a Scout mission first!`
+      error: t('sim.missions.errorUnscouted', { name: targetNode.name })
     };
   }
 
@@ -355,13 +389,13 @@ export function dispatchRegionalMission(
     for (const cid of uniqueIds) {
       const c = state.critters[cid];
       if (!c || c.caveId !== cave.id || c.needs.health <= 0 || c.role === 'hatchling') {
-        return { ok: false, error: 'Selected critter is unavailable.' };
+        return { ok: false, error: t('sim.missions.errorCritterUnavailable') };
       }
       if (c.assignment.mode === 'mission') {
-        return { ok: false, error: `${c.name} is already out on an expedition.` };
+        return { ok: false, error: t('sim.missions.errorAlreadyOut', { name: c.name }) };
       }
       if (c.needs.health <= 20) {
-        return { ok: false, error: `${c.name} is too injured for an expedition.` };
+        return { ok: false, error: t('sim.missions.errorTooInjured', { name: c.name }) };
       }
       squad.push(c);
     }
@@ -371,7 +405,7 @@ export function dispatchRegionalMission(
   }
 
   if (squad.length === 0) {
-    return { ok: false, error: 'No available healthy adult critter to dispatch.' };
+    return { ok: false, error: t('sim.missions.errorNoAdult') };
   }
 
   for (const c of squad) {
@@ -430,11 +464,21 @@ export function dispatchRegionalMission(
   addLog(
     state,
     'info',
-    `${meta.icon} ${names} departed for ${targetNode.name} — ${meta.label}${filterDesc}.`,
+    t('sim.missions.logDeparted', {
+      icon: meta.icon,
+      names,
+      target: targetNode.name,
+      label: meta.label,
+      filter: filterDesc
+    }),
     {
-      title: `${meta.label} Expedition Launched`,
-      detail: `Squad: ${names}\nTarget: ${targetNode.name}\nLeader: ${leader.name}`,
-      focusEntity: { type: 'surface', id: 'SURFACE', label: 'Cave Mouth' }
+      title: t('sim.missions.departedTitle', { label: meta.label }),
+      detail: t('sim.missions.departedDetail', {
+        names,
+        target: targetNode.name,
+        leader: leader.name
+      }),
+      focusEntity: { type: 'surface', id: 'SURFACE', label: t('common.caveMouth') }
     }
   );
   return { ok: true, missionId };
@@ -496,13 +540,89 @@ function addLootRespectingCarryBulk(
   return gainedParts;
 }
 
+export interface MissionOutcomeSparkedNotion {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface MissionOutcomeSquadHp {
+  name: string;
+  hp: number;
+  damage: number;
+}
+
+export interface MissionChoiceOutcome {
+  kind: 'attempt' | 'return';
+  missionId: string;
+  missionType: MissionType;
+  missionIcon: string;
+  missionLabel: string;
+  targetName: string;
+  leaderName: string;
+  squadNames: string;
+  challengeTitle?: string;
+  succeeded?: boolean;
+  narrative: string;
+  domain?: CognitiveDomain;
+  difficulty?: number;
+  successChancePct?: number;
+  gainedLootParts: string[];
+  handsFull: boolean;
+  totalLootSummary: string;
+  usedBulk: number;
+  maxBulk: number;
+  damageTaken: number;
+  squadHp: MissionOutcomeSquadHp[];
+  discoveredNodeName: string | null;
+  hostilityDelta: number;
+  reputationDelta: number;
+  visibilityDelta: number;
+  caveNewlyRevealed: boolean;
+  sparkedNotion: MissionOutcomeSparkedNotion | null;
+  endedReason: 'full' | 'retreat' | 'player' | null;
+  encountersResolved: number;
+  canReturnNow: boolean;
+}
+
+interface AttemptOutcomeDetails {
+  challengeTitle: string;
+  succeeded: boolean;
+  narrative: string;
+  domain: CognitiveDomain;
+  difficulty: number;
+  successChancePct: number;
+  gainedLootParts: string[];
+  handsFull: boolean;
+  damageTaken: number;
+  damageByCritter: Record<string, number>;
+  discoveredNodeName: string | null;
+  hostilityDelta: number;
+  reputationDelta: number;
+  visibilityDelta: number;
+  caveNewlyRevealed: boolean;
+  sparkedNotion: MissionOutcomeSparkedNotion | null;
+}
+
+function buildSparkedNotionOutcome(
+  defId: string,
+  fallbackDetailKey: 'sim.missions.sparkedDefaultDetail' | 'sim.missions.sparkedDangerDefaultDetail'
+): MissionOutcomeSparkedNotion {
+  const notionDef = NOTION_CATALOG[defId];
+  return {
+    id: defId,
+    name: notionDef?.name ?? defId,
+    description: notionDef?.description ?? t(fallbackDetailKey)
+  };
+}
+
 function resolveChallengeAttempt(
   state: GameState,
   cave: Cave,
   mission: ActiveMission,
   squad: Critter[],
   challenge: ForageChallenge
-): void {
+): AttemptOutcomeDetails {
   mission.encountersResolved += 1;
   const leader = getSquadLeader(squad);
   const meta = MISSION_TYPE_META[mission.type];
@@ -546,6 +666,7 @@ function resolveChallengeAttempt(
     repBonus -
     challenge.difficulty * 6.5;
   const successChance = Math.max(0.2, Math.min(0.95, rawScore / 100));
+  const successChancePct = Math.round(successChance * 100);
   const succeeded = nextRandom(state) <= successChance;
 
   for (const c of squad) {
@@ -555,12 +676,26 @@ function resolveChallengeAttempt(
       c,
       activeDomain,
       challenge.witnessTag,
-      `${succeeded ? 'Succeeded' : 'Struggled'} at ${challenge.title} (${meta.label}).`
+      t('sim.missions.witnessAttempt', {
+        outcome: succeeded ? t('sim.missions.outcomeSucceeded') : t('sim.missions.outcomeStruggled'),
+        title: challenge.title,
+        label: meta.label
+      })
     );
   }
 
   const names = squad.map((c) => c.name).join(', ');
-  const placeName = targetNode?.name ?? 'the wilds';
+  const placeName = targetNode?.name ?? t('sim.missions.fallbackPlace');
+  const beforeHostility = targetNode?.hostility ?? 0;
+  const beforeReputation = cave.metrics.reputation;
+  const beforeVisibility = cave.metrics.visibility;
+  const wasRevealed = Boolean(cave.revealedToOutsiders);
+  let discoveredNodeName: string | null = null;
+  let gainedParts: string[] = [];
+  let handsFull = false;
+  let totalDamage = 0;
+  const damageByCritter: Record<string, number> = {};
+  let sparkedNotion: MissionOutcomeSparkedNotion | null = null;
 
   if (succeeded) {
     const extraParts: string[] = [];
@@ -573,7 +708,8 @@ function resolveChallengeAttempt(
         Object.values(state.world.nodes).find((n) => !n.discovered);
       if (nextUndiscovered) {
         nextUndiscovered.discovered = true;
-        extraParts.push(`Discovered ${nextUndiscovered.name}!`);
+        discoveredNodeName = nextUndiscovered.name;
+        extraParts.push(t('sim.missions.discoveredNode', { name: nextUndiscovered.name }));
       }
     }
 
@@ -591,31 +727,65 @@ function resolveChallengeAttempt(
       cave.metrics.visibility = Math.min(100, cave.metrics.visibility + meta.visibilityOnSuccess);
     }
 
-    const gainedParts = addLootRespectingCarryBulk(state, mission, squad, challenge);
-    const lootSummary = [...extraParts, ...gainedParts].join(', ') || 'hands already full';
-    addLog(state, 'good', `${names} ${challenge.successLog} (${lootSummary})`, {
-      title: `${meta.label}: ${challenge.title}`,
-      detail: `Target: ${placeName}\nTested: ${activeDomain} (Difficulty ${challenge.difficulty})\nOutcome: ${names} ${challenge.successLog}\nResult: ${lootSummary}`,
-      focusEntity: { type: 'critter', id: leader.id, label: leader.name }
-    });
+    gainedParts = addLootRespectingCarryBulk(state, mission, squad, challenge);
+    handsFull = gainedParts.length === 0 && Object.keys(challenge.items).length > 0;
+    const lootSummary = [...extraParts, ...gainedParts].join(', ') || t('sim.missions.handsFull');
+    addLog(
+      state,
+      'good',
+      t('sim.missions.logChallengeSuccess', {
+        names,
+        successLog: challenge.successLog,
+        loot: lootSummary
+      }),
+      {
+        title: t('sim.missions.challengeTitle', { label: meta.label, title: challenge.title }),
+        detail: t('sim.missions.challengeSuccessDetail', {
+          place: placeName,
+          domain: activeDomain,
+          diff: challenge.difficulty,
+          names,
+          successLog: challenge.successLog,
+          loot: lootSummary
+        }),
+        focusEntity: { type: 'critter', id: leader.id, label: leader.name }
+      }
+    );
 
     if (challenge.sparksNotionId) {
       if (sparkNotionIfMissing(state, challenge.sparksNotionId, leader.id, 'observation')) {
-        const notionDef = NOTION_CATALOG[challenge.sparksNotionId];
+        sparkedNotion = buildSparkedNotionOutcome(
+          challenge.sparksNotionId,
+          'sim.missions.sparkedDefaultDetail'
+        );
         addLog(
           state,
           'discovery',
-          `Notion Sparked! ${meta.label} inspired ${leader.name} with "${notionDef?.name ?? challenge.sparksNotionId}" — ponder it in a Shaman's Workshop!`,
+          t('sim.missions.logSparked', {
+            label: meta.label,
+            leader: leader.name,
+            notion: sparkedNotion.name
+          }),
           {
-            title: `Notion Sparked: ${notionDef?.name ?? challenge.sparksNotionId}`,
-            detail: notionDef?.description ?? 'Sparked during an expedition.',
+            title: t('sim.missions.sparkedTitle', {
+              notion: sparkedNotion.name
+            }),
+            detail: sparkedNotion.description,
             focusEntity: { type: 'critter', id: leader.id, label: leader.name },
             openModal: 'mind'
           }
         );
       }
     } else {
+      const beforeIds = new Set(leader.notions.map((n) => n.id));
       trySparkNotionFromObservation(state, leader, challenge.witnessTag);
+      const added = leader.notions.find((n) => !beforeIds.has(n.id));
+      if (added) {
+        sparkedNotion = buildSparkedNotionOutcome(
+          added.defId,
+          'sim.missions.sparkedDefaultDetail'
+        );
+      }
     }
   } else {
     // Apply failure reveal/hostility
@@ -626,7 +796,6 @@ function resolveChallengeAttempt(
       targetNode.hostility = Math.min(100, targetNode.hostility + meta.hostilityOnFail);
     }
 
-    let totalDamage = 0;
     if (challenge.failHealthDelta[0] < 0 || challenge.failHealthDelta[1] < 0) {
       const rolledDelta = nextInt(state, challenge.failHealthDelta[0], challenge.failHealthDelta[1]);
       // Spread damage across squad members (larger squads soften per-critter hits!)
@@ -636,6 +805,7 @@ function resolveChallengeAttempt(
         const dmg = Math.max(0, rawPerCritter - armor * 2);
         if (dmg > 0) {
           c.needs.health = Math.max(8, c.needs.health - dmg);
+          damageByCritter[c.id] = dmg;
           totalDamage += dmg;
         }
       }
@@ -644,33 +814,82 @@ function resolveChallengeAttempt(
     addLog(
       state,
       totalDamage > 0 ? 'warning' : 'info',
-      `${names} ${challenge.failureLog}${totalDamage > 0 ? ` (-${totalDamage} total HP)` : ''}`,
+      t('sim.missions.logChallengeFail', {
+        names,
+        failLog: challenge.failureLog,
+        dmgSuffix: totalDamage > 0 ? t('sim.missions.failDmgSuffix', { dmg: totalDamage }) : ''
+      }),
       {
-        title: `${meta.label}: ${challenge.title}`,
-        detail: `Target: ${placeName}\nTested: ${activeDomain} (Difficulty ${challenge.difficulty})\nOutcome: ${names} ${challenge.failureLog}${totalDamage > 0 ? ` (Took ${totalDamage} total damage)` : ''}`,
+        title: t('sim.missions.challengeTitle', { label: meta.label, title: challenge.title }),
+        detail: t('sim.missions.challengeFailDetail', {
+          place: placeName,
+          domain: activeDomain,
+          diff: challenge.difficulty,
+          names,
+          failLog: challenge.failureLog,
+          dmgDetail: totalDamage > 0 ? t('sim.missions.failDmgDetail', { dmg: totalDamage }) : ''
+        }),
         focusEntity: { type: 'critter', id: leader.id, label: leader.name }
       }
     );
 
     if (challenge.sparksNotionId && totalDamage > 0) {
       if (sparkNotionIfMissing(state, challenge.sparksNotionId, leader.id, 'observation')) {
-        const notionDef = NOTION_CATALOG[challenge.sparksNotionId];
+        sparkedNotion = buildSparkedNotionOutcome(
+          challenge.sparksNotionId,
+          'sim.missions.sparkedDangerDefaultDetail'
+        );
         addLog(
           state,
           'discovery',
-          `Notion Sparked! A close brush inspired ${leader.name} with "${notionDef?.name ?? challenge.sparksNotionId}"!`,
+          t('sim.missions.logSparkedDanger', {
+            leader: leader.name,
+            notion: sparkedNotion.name
+          }),
           {
-            title: `Notion Sparked: ${notionDef?.name ?? challenge.sparksNotionId}`,
-            detail: notionDef?.description ?? 'Sparked after a hazardous expedition encounter.',
+            title: t('sim.missions.sparkedTitle', {
+              notion: sparkedNotion.name
+            }),
+            detail: sparkedNotion.description,
             focusEntity: { type: 'critter', id: leader.id, label: leader.name },
             openModal: 'mind'
           }
         );
       }
     } else {
+      const beforeIds = new Set(leader.notions.map((n) => n.id));
       trySparkNotionFromObservation(state, leader, challenge.witnessTag);
+      const added = leader.notions.find((n) => !beforeIds.has(n.id));
+      if (added) {
+        sparkedNotion = buildSparkedNotionOutcome(
+          added.defId,
+          'sim.missions.sparkedDangerDefaultDetail'
+        );
+      }
     }
   }
+
+  return {
+    challengeTitle: challenge.title,
+    succeeded,
+    narrative: t('modal.missionOutcome.attemptNarrative', {
+      names,
+      log: succeeded ? challenge.successLog : challenge.failureLog
+    }),
+    domain: activeDomain,
+    difficulty: challenge.difficulty,
+    successChancePct,
+    gainedLootParts: gainedParts,
+    handsFull,
+    damageTaken: totalDamage,
+    damageByCritter,
+    discoveredNodeName,
+    hostilityDelta: (targetNode?.hostility ?? 0) - beforeHostility,
+    reputationDelta: cave.metrics.reputation - beforeReputation,
+    visibilityDelta: cave.metrics.visibility - beforeVisibility,
+    caveNewlyRevealed: !wasRevealed && Boolean(cave.revealedToOutsiders),
+    sparkedNotion
+  };
 }
 
 function distributeLootToReturningSquad(
@@ -740,7 +959,7 @@ function completeMission(
   mission.pendingChallenge = null;
 
   const meta = MISSION_TYPE_META[mission.type];
-  const targetName = state.world.nodes[mission.targetNodeId]?.name ?? 'the wilds';
+  const targetName = state.world.nodes[mission.targetNodeId]?.name ?? t('sim.missions.fallbackPlace');
   const entryConn =
     cave &&
     Object.values(cave.connections).find(
@@ -778,24 +997,34 @@ function completeMission(
   const names = activeCritters.map((c) => c.name).join(', ');
   const lootText = hasAnyItems(mission.collectedLoot)
     ? formatInventorySummary(mission.collectedLoot)
-    : 'empty-handed';
+    : t('sim.missions.emptyHanded');
   const reasonLabel =
     reason === 'full'
-      ? 'with full arms'
+      ? t('sim.missions.reasonFull')
       : reason === 'retreat'
-        ? 'nursing wounds'
+        ? t('sim.missions.reasonRetreat')
         : reason === 'player'
-          ? 'as ordered'
-          : 'as dusk gathered';
+          ? t('sim.missions.reasonPlayer')
+          : t('sim.missions.reasonTime');
 
   addLog(
     state,
     reason === 'retreat' ? 'warning' : 'info',
-    `${names} returned from ${targetName} (${meta.label}) ${reasonLabel} (${lootText}).`,
+    t('sim.missions.logReturned', {
+      names,
+      target: targetName,
+      label: meta.label,
+      reason: reasonLabel,
+      loot: lootText
+    }),
     {
-      title: `${meta.label} Expedition Returned`,
-      detail: `Squad: ${names} • Encounters resolved: ${mission.encountersResolved}\nLoot carried home: ${lootText}`,
-      focusEntity: { type: 'surface', id: 'SURFACE', label: 'Cave Mouth' }
+      title: t('sim.missions.returnedTitle', { label: meta.label }),
+      detail: t('sim.missions.returnedDetail', {
+        names,
+        encounters: mission.encountersResolved,
+        loot: lootText
+      }),
+      focusEntity: { type: 'surface', id: 'SURFACE', label: t('common.caveMouth') }
     }
   );
 
@@ -803,15 +1032,33 @@ function completeMission(
   delete state.missions[mission.id];
 }
 
+export function recallMission(state: GameState, missionId: string): boolean {
+  const mission = state.missions[missionId];
+  if (!mission || mission.resolved) return false;
+
+  const cave = state.caves[mission.originCaveId];
+  const activeCritters = mission.critterIds
+    .map((id) => state.critters[id])
+    .filter((c): c is Critter => Boolean(c && c.needs.health > 0));
+  if (!cave || activeCritters.length === 0) {
+    state.pendingEvents = state.pendingEvents.filter((ev) => ev.missionId !== missionId);
+    delete state.missions[missionId];
+    return false;
+  }
+
+  completeMission(state, cave, mission, activeCritters, 'player');
+  return true;
+}
+
 export function resolveMissionChoice(
   state: GameState,
   missionId: string,
   choiceId: string
-): void {
+): MissionChoiceOutcome | null {
   state.pendingEvents = state.pendingEvents.filter((ev) => ev.missionId !== missionId);
 
   const mission = state.missions[missionId];
-  if (!mission || mission.resolved || !mission.pendingChallenge) return;
+  if (!mission || mission.resolved || !mission.pendingChallenge) return null;
 
   const cave = state.caves[mission.originCaveId];
   const activeCritters = mission.critterIds
@@ -819,17 +1066,61 @@ export function resolveMissionChoice(
     .filter((c): c is Critter => Boolean(c && c.needs.health > 0));
   if (!cave || activeCritters.length === 0) {
     delete state.missions[missionId];
-    return;
+    return null;
   }
 
+  const meta = MISSION_TYPE_META[mission.type];
+  const targetName = state.world.nodes[mission.targetNodeId]?.name ?? t('sim.missions.fallbackPlace');
+  const squadNames = activeCritters.map((c) => c.name).join(', ');
   const leader = getSquadLeader(activeCritters);
+  const maxBulk = getSquadCarryBulk(activeCritters);
   const challenge = getChallengeById(mission.type, mission.pendingChallenge.challengeId);
   mission.pendingChallenge = null;
   addDomainExperience(leader, 'social', 1.2);
 
   if (choiceId === 'return') {
+    const usedBulk = sumInventoryBulk(mission.collectedLoot);
+    const totalLootSummary = hasAnyItems(mission.collectedLoot)
+      ? formatInventorySummary(mission.collectedLoot)
+      : t('sim.missions.emptyHanded');
+    const squadHp: MissionOutcomeSquadHp[] = activeCritters.map((c) => ({
+      name: c.name,
+      hp: Math.floor(c.needs.health),
+      damage: 0
+    }));
     completeMission(state, cave, mission, activeCritters, 'player');
-    return;
+    return {
+      kind: 'return',
+      missionId: mission.id,
+      missionType: mission.type,
+      missionIcon: meta.icon,
+      missionLabel: meta.label,
+      targetName,
+      leaderName: leader.name,
+      squadNames,
+      narrative: t('modal.missionOutcome.returnNarrative', {
+        names: squadNames,
+        target: targetName,
+        encounters: mission.encountersResolved,
+        s: mission.encountersResolved === 1 ? '' : 's'
+      }),
+      gainedLootParts: [],
+      handsFull: false,
+      totalLootSummary,
+      usedBulk,
+      maxBulk,
+      damageTaken: 0,
+      squadHp,
+      discoveredNodeName: null,
+      hostilityDelta: 0,
+      reputationDelta: 0,
+      visibilityDelta: 0,
+      caveNewlyRevealed: false,
+      sparkedNotion: null,
+      endedReason: 'player',
+      encountersResolved: mission.encountersResolved,
+      canReturnNow: false
+    };
   }
 
   if (choiceId === 'skip') {
@@ -839,23 +1130,75 @@ export function resolveMissionChoice(
     addLog(
       state,
       'info',
-      `${leader.name} slipped past ${challenge?.title ?? 'a hazard'} and kept moving.`
+      t('sim.missions.logSkipped', {
+        leader: leader.name,
+        title: challenge?.title ?? t('sim.missions.fallbackHazard')
+      })
     );
-    return;
+    return null;
   }
 
-  if (challenge) {
-    resolveChallengeAttempt(state, cave, mission, activeCritters, challenge);
-  }
+  const attemptDetails = challenge
+    ? resolveChallengeAttempt(state, cave, mission, activeCritters, challenge)
+    : null;
   mission.nextChallengeTick =
     mission.elapsedTicks + (mission.type === 'gather' ? SURFACE_FORAGE_STEP_TICKS : MISSION_STEP_TICKS);
 
   const usedBulk = sumInventoryBulk(mission.collectedLoot);
-  if (usedBulk >= getSquadCarryBulk(activeCritters)) {
+  let endedReason: 'full' | 'retreat' | null = null;
+  if (usedBulk >= maxBulk) {
     completeMission(state, cave, mission, activeCritters, 'full');
+    endedReason = 'full';
   } else if (leader.needs.health <= getSquadRetreatHp(activeCritters, cave)) {
     completeMission(state, cave, mission, activeCritters, 'retreat');
+    endedReason = 'retreat';
   }
+
+  if (!attemptDetails) return null;
+
+  const isWounded =
+    attemptDetails.damageTaken > 0 || activeCritters.some((c) => c.needs.health <= 75);
+  const canReturnNow =
+    endedReason === null && (hasAnyItems(mission.collectedLoot) || isWounded);
+
+  return {
+    kind: 'attempt',
+    missionId: mission.id,
+    missionType: mission.type,
+    missionIcon: meta.icon,
+    missionLabel: meta.label,
+    targetName,
+    leaderName: leader.name,
+    squadNames,
+    challengeTitle: attemptDetails.challengeTitle,
+    succeeded: attemptDetails.succeeded,
+    narrative: attemptDetails.narrative,
+    domain: attemptDetails.domain,
+    difficulty: attemptDetails.difficulty,
+    successChancePct: attemptDetails.successChancePct,
+    gainedLootParts: attemptDetails.gainedLootParts,
+    handsFull: attemptDetails.handsFull,
+    totalLootSummary: hasAnyItems(mission.collectedLoot)
+      ? formatInventorySummary(mission.collectedLoot)
+      : t('sim.missions.emptyHanded'),
+    usedBulk,
+    maxBulk,
+    damageTaken: attemptDetails.damageTaken,
+    squadHp: activeCritters.map((c) => ({
+      name: c.name,
+      hp: Math.floor(c.needs.health),
+      damage: attemptDetails.damageByCritter[c.id] ?? 0
+    })),
+    discoveredNodeName: attemptDetails.discoveredNodeName,
+    hostilityDelta: attemptDetails.hostilityDelta,
+    reputationDelta: attemptDetails.reputationDelta,
+    visibilityDelta: attemptDetails.visibilityDelta,
+    caveNewlyRevealed: attemptDetails.caveNewlyRevealed,
+    sparkedNotion: attemptDetails.sparkedNotion,
+    endedReason,
+    encountersResolved: mission.encountersResolved,
+    canReturnNow
+  };
 }
 
 export function stepActiveMissions(state: GameState): void {
@@ -945,30 +1288,35 @@ export function stepActiveMissions(state: GameState): void {
       };
 
       const rewardHint = spottedClearly
-        ? `Rewards: ${challenge.categories.join(', ')} • Risk: ${challenge.riskLevel.toUpperCase()}`
-        : `Unclear rewards (low Awareness) • Approach with caution`;
+        ? t('sim.missions.rewardHintClear', {
+            cats: challenge.categories.join(', '),
+            risk: challenge.riskLevel.toUpperCase()
+          })
+        : t('sim.missions.rewardHintVague');
 
       const choices: GameEventChoice[] = [
         {
           id: 'engage',
           label: unavoidable
-            ? `⚔ Confront ${challenge.title} (Ambush!)`
-            : `${meta.icon} Attempt ${challenge.title}`,
-          description: `Test ${challenge.primaryDomain}`
+            ? t('sim.missions.choiceEngageAmbush', { title: challenge.title })
+            : t('sim.missions.choiceEngage', { icon: meta.icon, title: challenge.title }),
+          description: t('sim.missions.choiceEngageDesc', { domain: challenge.primaryDomain })
         }
       ];
 
       if (!unavoidable) {
         choices.push({
           id: 'skip',
-          label: '🐾 Slip Past & Keep Searching',
-          description: 'Avoid this spot and look for another opening.'
+          label: t('sim.missions.choiceSkip'),
+          description: t('sim.missions.choiceSkipDesc')
         });
         if (hasAnyItems(mission.collectedLoot)) {
           choices.push({
             id: 'return',
-            label: `⛰ Head Home (${formatInventorySummary(mission.collectedLoot, 2)})`,
-            description: 'Return to the cave safely with your current haul.'
+            label: t('sim.missions.choiceReturn', {
+              loot: formatInventorySummary(mission.collectedLoot, 2)
+            }),
+            description: t('sim.missions.choiceReturnDesc')
           });
         }
       }
@@ -976,10 +1324,18 @@ export function stepActiveMissions(state: GameState): void {
       state.pendingEvents.push({
         id: nextId(state, 'event'),
         tick: state.tick,
-        title: `${meta.label} Encounter: ${spottedClearly ? challenge.title : 'Movement Ahead'}`,
-        body: `${leader.name} (${Math.floor(leader.needs.health)} HP • Bulk ${usedBulk}/${maxBulk}): ${
-          spottedClearly ? challenge.clearSummary : challenge.vagueSummary
-        } [${rewardHint}]`,
+        title: t('sim.missions.encounterTitle', {
+          label: meta.label,
+          title: spottedClearly ? challenge.title : t('sim.missions.movementAhead')
+        }),
+        body: t('sim.missions.encounterBody', {
+          leader: leader.name,
+          hp: Math.floor(leader.needs.health),
+          used: usedBulk,
+          max: maxBulk,
+          summary: spottedClearly ? challenge.clearSummary : challenge.vagueSummary,
+          hint: rewardHint
+        }),
         tone: unavoidable ? 'warning' : 'info',
         missionId: mission.id,
         choices

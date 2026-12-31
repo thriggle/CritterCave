@@ -4,6 +4,7 @@ import {
   MIN_CHAMBER_DISTANCE
 } from '../data/constants';
 import { TABLET_CATALOG } from '../data/progression';
+import { t } from '../data/strings';
 import { getVisualSpec } from '../data/visuals';
 import {
   distance2D,
@@ -489,9 +490,9 @@ function drawMountainCrossSection(ctx: CanvasRenderingContext2D): void {
   ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
   ctx.fillStyle = 'rgba(182, 198, 220, 0.25)';
   ctx.textAlign = 'right';
-  ctx.fillText('UPPER CRAG STRATA (Earth / Water)', 1125, 215);
-  ctx.fillText('MID-WARREN SHALE', 1125, 440);
-  ctx.fillText('DEEP BEDROCK (Fire / Arcane)', 1125, 695);
+  ctx.fillText(t('render.cave.strataUpper'), 1125, 215);
+  ctx.fillText(t('render.cave.strataMid'), 1125, 440);
+  ctx.fillText(t('render.cave.strataDeep'), 1125, 695);
 
   ctx.restore();
 
@@ -544,7 +545,11 @@ function drawDigToolOverlay(
     ctx.textAlign = 'center';
     ctx.fillStyle = check.valid ? '#aef5e0' : '#ffb3ae';
     ctx.fillText(
-      check.valid ? `Click to Plan ${digTool.digSize === 'large' ? 'Large' : 'Small'} Dig` : check.reason,
+      check.valid
+        ? t('render.cave.planDig', {
+            size: digTool.digSize === 'large' ? t('render.cave.sizeLarge') : t('render.cave.sizeSmall')
+          })
+        : check.reason,
       hoverPos.x,
       hoverPos.y - radius - 10
     );
@@ -599,7 +604,7 @@ function drawGeologicalPocket(
     ctx.fillStyle = '#a8bdd9';
     ctx.fillText('?', x, y + 6);
     ctx.font = '500 10.5px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('Faint Anomaly', x, y + 40);
+    ctx.fillText(t('render.cave.faintAnomaly'), x, y + 40);
   } else {
     // Crystal / elemental diamond glyph
     ctx.fillStyle = color;
@@ -778,12 +783,12 @@ function drawSurfaceEntrance(
   ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = '#c5f5e8';
-  ctx.fillText('Cave Mouth (Forage)', x, y - 38);
+  ctx.fillText(t('render.cave.caveMouthForage'), x, y - 38);
 
   if (activeForagers > 0) {
     ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = '#ffd580';
-    ctx.fillText(`${activeForagers} Foraging in Woods...`, x, y + 46);
+    ctx.fillText(t('render.cave.foragingInWoods', { count: activeForagers }), x, y + 46);
   }
 
   ctx.restore();
@@ -883,7 +888,7 @@ function drawChamberNode(
     ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f3dfc1';
-    ctx.fillText(`Digging ${Math.floor(chamber.digProgress)}%`, x, y + 17);
+    ctx.fillText(t('render.cave.diggingPct', { pct: Math.floor(chamber.digProgress) }), x, y + 17);
   } else {
     const topFill = chamberSpec?.primaryColor ?? '#3a3538';
     const bottomFill = chamberSpec?.accentColor ?? '#52463f';
@@ -1036,7 +1041,7 @@ function drawChamberNode(
       ctx.fillStyle = sumFoodCount(chamber.floorPile) > 0 ? '#e8986b' : '#b7bec9';
       ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(`Loose:${looseTotal}`, x + rx - 6, y + ry * 0.58);
+      ctx.fillText(t('render.cave.looseCount', { count: looseTotal }), x + rx - 6, y + ry * 0.58);
     }
 
     if (chamber.expandingToLarge) {
@@ -1534,16 +1539,27 @@ export function drawCritterSprite(
   } else if (isSleeping) {
     ctx.font = '700 10.5px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = '#b9d6ff';
-    ctx.fillText('zZz', x + 6, y - r - 4);
+    ctx.fillText(t('render.cave.sleepZzz'), x + 6, y - r - 4);
   }
 
   if (critter.name) {
     ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = '#f2ebe1';
-    ctx.fillText(critter.name, x, y + r + 11);
+    ctx.fillText(formatCanvasCritterLabel(critter.name), x, y + r + 11);
   }
 
   ctx.restore();
+}
+
+export const CANVAS_CRITTER_LABEL_MAX_CHARS = 18;
+
+export function formatCanvasCritterLabel(
+  name: string,
+  maxChars = CANVAS_CRITTER_LABEL_MAX_CHARS
+): string {
+  const chars = Array.from(name);
+  if (chars.length <= maxChars) return name;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd()}…`;
 }
 
 function drawBodyEquipmentBack(
@@ -1995,5 +2011,9 @@ function drawMiniProgressBar(
 }
 
 export function formatBundleBrief(cave: Cave): string {
-  return `Food ${sumFoodCount(cave.stockpiles)} • Mat ${sumMaterialCount(cave.stockpiles)} • Trs ${sumTreasureCount(cave.stockpiles)}`;
+  return t('render.cave.bundleBrief', {
+    food: sumFoodCount(cave.stockpiles),
+    mat: sumMaterialCount(cave.stockpiles),
+    trs: sumTreasureCount(cave.stockpiles)
+  });
 }

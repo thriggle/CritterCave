@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../src/data/components';
+import { getItemDef } from '../src/data/items';
+import { t } from '../src/data/strings';
 import {
   canExpandChamberToLarge,
   findShortestPath,
@@ -56,8 +59,8 @@ describe('Tunnel Collapse', () => {
     const check = canCollapseTunnel(cave, entranceId);
     expect(check.valid).toBe(false);
     if (!check.valid) {
-      expect(check.reason).toContain('Sanctuary Hollow');
-      expect(check.reason).toContain('Cave Mouth');
+      expect(check.reason).toContain(t('sim.factory.starterChamber'));
+      expect(check.reason).toContain(t('common.caveMouth'));
     }
 
     const res = collapseTunnel(state, entranceId);
@@ -78,7 +81,11 @@ describe('Tunnel Collapse', () => {
     const check = canCollapseTunnel(cave, connId);
     expect(check.valid).toBe(false);
     if (!check.valid) {
-      expect(check.reason).toContain('Collapse the chamber instead');
+      expect(check.reason).toBe(
+        t('sim.logistics.errorCollapseCutOffPlanned', {
+          name: cave.chambers[planned.chamberId].name
+        })
+      );
     }
   });
 
@@ -111,6 +118,9 @@ describe('Tunnel Collapse', () => {
       travelProgress: 0.45
     };
 
+    const conn = cave.connections[cross.connectionId];
+    const fromName = conn.fromId === 'SURFACE' ? t('common.caveMouth') : cave.chambers[conn.fromId].name;
+    const toName = conn.toId === 'SURFACE' ? t('common.caveMouth') : cave.chambers[conn.toId].name;
     const res = collapseTunnel(state, cross.connectionId);
     expect(res.ok).toBe(true);
     expect(cave.connections[cross.connectionId]).toBeUndefined();
@@ -120,8 +130,13 @@ describe('Tunnel Collapse', () => {
     expect(traveler.location.pathQueue).toEqual([]);
     expect(traveler.location.travelProgress).toBe(0);
     expect(getReachableChambers(cave).size).toBe(3);
-    expect(state.eventLog[0].text).toContain('Collapsed tunnel');
-    expect(state.eventLog[0].text).toContain('Rope & Peg Ladder');
+    expect(state.eventLog[0].text).toBe(
+      t('sim.logistics.logCollapsedTunnel', {
+        from: fromName,
+        to: toName,
+        suffix: t('sim.logistics.lostSuffix', { names: ENHANCEMENT_CATALOG.ladder.name })
+      })
+    );
   });
 
   it('allows collapsing an original branch tunnel once an alternate loop keeps all chambers reachable', () => {
@@ -160,7 +175,7 @@ describe('Cavern Collapse', () => {
 
     const status = getChamberCollapseStatus(state, starterId);
     expect(status.canCollapse).toBe(false);
-    expect(status.blocker).toContain('last remaining chamber');
+    expect(status.blocker).toBe(t('sim.logistics.errorCollapseLastChamber'));
 
     // Adding an unexcavated planned dig still protects the sole excavated chamber
     const planned = planFreeformChamberDig(state, starterId, { x: 460, y: 310 }, 'small');
@@ -168,7 +183,7 @@ describe('Cavern Collapse', () => {
 
     const statusWithPlanned = getChamberCollapseStatus(state, starterId);
     expect(statusWithPlanned.canCollapse).toBe(false);
-    expect(statusWithPlanned.blocker).toContain('last excavated chamber');
+    expect(statusWithPlanned.blocker).toBe(t('sim.logistics.errorCollapseLastExcavated'));
   });
 
   it('blocks collapsing a chamber with built components or queued construction until dismantled/cancelled', () => {
@@ -184,14 +199,17 @@ describe('Cavern Collapse', () => {
     a.chamber.slots[0].buildingComponent = 'den';
     let status = getChamberCollapseStatus(state, a.chamberId);
     expect(status.canCollapse).toBe(false);
-    expect(status.blocker).toContain('Cancel construction');
+    expect(status.blocker).toBe(
+      t('sim.logistics.errorCollapseQueuedBuilds', { names: COMPONENT_CATALOG.den.name })
+    );
 
     a.chamber.slots[0].buildingComponent = null;
     a.chamber.slots[0].component = 'cache';
     status = getChamberCollapseStatus(state, a.chamberId);
     expect(status.canCollapse).toBe(false);
-    expect(status.blocker).toContain('Dismantle all components');
-    expect(status.blocker).toContain('Stone Cache');
+    expect(status.blocker).toBe(
+      t('sim.logistics.errorCollapseBuiltComponents', { names: COMPONENT_CATALOG.cache.name })
+    );
 
     const dismantle = cancelOrDismantleSlot(state, a.chamberId, 0);
     expect(dismantle.ok).toBe(true);
@@ -247,8 +265,8 @@ describe('Cavern Collapse', () => {
     expect(status.needsLooseItemConfirm).toBe(true);
     expect(status.looseItemCount).toBe(5);
     expect(status.looseEggCount).toBe(1);
-    expect(status.looseItemsSummary).toContain('Rough Stone');
-    expect(status.looseItemsSummary).toContain('1 Clutch Egg');
+    expect(status.looseItemsSummary).toContain(getItemDef('stone')!.name);
+    expect(status.looseItemsSummary).toContain(t('sim.logistics.clutchEggLabel', { count: 1, s: '' }));
 
     // Without override -> blocked with requiresConfirmation
     const blockedRes = collapseChamber(state, a.chamberId);
@@ -265,7 +283,9 @@ describe('Cavern Collapse', () => {
     expect(cave.chambers[a.chamberId]).toBeUndefined();
     expect(state.eggs[looseEgg.id]).toBeUndefined();
     expect(getItemCount(cave.stockpiles, 'stone')).toBe(stoneBefore - 5);
-    expect(state.eventLog[0].text).toContain('buried:');
+    expect(state.eventLog[0].text).toContain(
+      t('sim.logistics.buriedDetail', { summary: status.looseItemsSummary })
+    );
   });
 
   it('ignores an egg currently being carried out of the cavern and preserves outbound haul delivery', () => {
@@ -395,12 +415,15 @@ describe('Cavern Collapse', () => {
     expect(planned.ok).toBe(true);
     if (!planned.ok) return;
 
+    const plannedName = cave.chambers[planned.chamberId].name;
     const connCountBefore = Object.keys(cave.connections).length;
     const res = collapseChamber(state, planned.chamberId);
     expect(res.ok).toBe(true);
     expect(cave.chambers[planned.chamberId]).toBeUndefined();
     expect(Object.keys(cave.connections).length).toBe(connCountBefore - 1);
-    expect(state.eventLog[0].text).toContain('Cancelled excavation');
+    expect(state.eventLog[0].text).toBe(
+      t('sim.logistics.logCancelledExcavation', { name: plannedName, suffix: '' })
+    );
   });
 
   it('frees rock clearance to enlarge a crowded chamber or reposition a new cavern', () => {

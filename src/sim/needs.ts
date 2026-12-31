@@ -39,6 +39,7 @@ import {
 } from '../data/constants';
 import { getItemDef, getItemSize, itemHasTag } from '../data/items';
 import { FACT_CATALOG, NOTION_CATALOG } from '../data/progression';
+import { t } from '../data/strings';
 import {
   Cave,
   Chamber,
@@ -220,7 +221,7 @@ function eatOnePersonalRation(state: GameState, cave: Cave, critter: Critter): v
       critter,
       'nursing',
       'ate_cold_egg',
-      'Reluctantly ate a cooled dormant clutch egg to stave off hunger.'
+      t('sim.needs.witnessColdEgg')
     );
     trySparkNotionFromObservation(state, critter, 'ate_cold_egg');
   }
@@ -325,7 +326,11 @@ function executeHaulStep(
       addLog(
         state,
         'info',
-        `${critter.name} gently nestled an egg (${egg.id}) into ${destChamber.name} Egg Nest.`
+        t('sim.needs.logNestledEgg', {
+          critter: critter.name,
+          eggId: egg.id,
+          chamber: destChamber.name
+        })
       );
     } else {
       const fallbackCh =
@@ -495,12 +500,17 @@ function advanceClayworksInscription(
     addLog(
       state,
       'discovery',
-      `${critter.name} fired an Inscribed Clay Tablet preserving "${factName}"!${
-        unlockedWritten ? ' Unlocked Fact: Wedge-Script Clay Records!' : ''
-      }`,
+      t('sim.needs.logTabletInscribed', {
+        critter: critter.name,
+        fact: factName,
+        unlocked: unlockedWritten ? t('sim.needs.unlockedWrittenRecords') : ''
+      }),
       {
-        title: `Clay Tablet Inscribed: ${factName}`,
-        detail: `Preserved in ${chamber.name} by ${critter.name}. Can be salvaged as a compact heirloom during fallen-cave escapes to carry extra ancestral knowledge.`,
+        title: t('sim.needs.tabletInscribedTitle', { fact: factName }),
+        detail: t('sim.needs.tabletInscribedDetail', {
+          chamber: chamber.name,
+          critter: critter.name
+        }),
         focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
       }
     );
@@ -612,14 +622,27 @@ function advanceSlotEquipmentCraft(
       critter,
       'crafting',
       'crafted_gear',
-      `Crafted ${itemDef.name} in ${chamber.name}.`
+      t('sim.needs.witnessCrafted', { item: itemDef.name, chamber: chamber.name })
     );
     trySparkNotionFromObservation(state, critter, 'crafted_gear');
-    addLog(state, 'good', `${critter.name} crafted ${itemDef.name} in ${chamber.name}!`, {
-      title: `Gear Crafted: ${itemDef.name}`,
-      detail: `${itemDef.description}\nCrafted by ${critter.name} at ${chamber.name}.`,
-      focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
-    });
+    addLog(
+      state,
+      'good',
+      t('sim.needs.logCrafted', {
+        critter: critter.name,
+        item: itemDef.name,
+        chamber: chamber.name
+      }),
+      {
+        title: t('sim.needs.craftedTitle', { item: itemDef.name }),
+        detail: t('sim.needs.craftedDetail', {
+          desc: itemDef.description,
+          critter: critter.name,
+          chamber: chamber.name
+        }),
+        focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+      }
+    );
   }
 
   return true;
@@ -661,7 +684,7 @@ function stepAssignedChamberWork(
         critter,
         'earth',
         'chamber_dug',
-        `Hollowed out ${chamber.name} (${chamber.env.elementalTag} rock).`
+        t('sim.needs.witnessDug', { chamber: chamber.name, elem: chamber.env.elementalTag })
       );
       trySparkNotionFromObservation(state, critter, 'chamber_dug');
       const dest = findNearestStorageForItem(cave, chamber.id, 'stone');
@@ -712,10 +735,17 @@ function stepAssignedChamberWork(
       addLog(
         state,
         'good',
-        `${chamber.name} expanded into a 3-slot Large Chamber (+${EXPAND_DIG_YIELD.stone} stone, +${EXPAND_DIG_YIELD.clay} clay)!`,
+        t('sim.needs.logExpanded', {
+          chamber: chamber.name,
+          stone: EXPAND_DIG_YIELD.stone,
+          clay: EXPAND_DIG_YIELD.clay
+        }),
         {
-          title: `Large Cavern Expanded: ${chamber.name}`,
-          detail: `Now holds 3 component slots for multi-room synergies. Yielded +${EXPAND_DIG_YIELD.stone} Stone and +${EXPAND_DIG_YIELD.clay} Clay.`,
+          title: t('sim.needs.expandedTitle', { chamber: chamber.name }),
+          detail: t('sim.needs.expandedDetail', {
+            stone: EXPAND_DIG_YIELD.stone,
+            clay: EXPAND_DIG_YIELD.clay
+          }),
           focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
         }
       );
@@ -799,14 +829,23 @@ function stepAssignedChamberWork(
         critter,
         'crafting',
         `built_${finishedType}`,
-        `Constructed ${def.name} in ${chamber.name}.`
+        t('sim.needs.witnessBuilt', { comp: def.name, chamber: chamber.name })
       );
       trySparkNotionFromObservation(state, critter, `built_${finishedType}`);
-      addLog(state, 'good', `Completed ${def.name} in ${chamber.name}!`, {
-        title: `Construction Complete: ${def.name}`,
-        detail: `${def.description}\nBuilt by ${critter.name} in ${chamber.name}.`,
-        focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
-      });
+      addLog(
+        state,
+        'good',
+        t('sim.needs.logCompleted', { comp: def.name, chamber: chamber.name }),
+        {
+          title: t('sim.needs.completedTitle', { comp: def.name }),
+          detail: t('sim.needs.completedDetail', {
+            desc: def.description,
+            critter: critter.name,
+            chamber: chamber.name
+          }),
+          focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+        }
+      );
 
       if (def.maxWorkers === 0) {
         critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
@@ -1022,7 +1061,7 @@ function stepAssignedChamberWork(
         critter,
         'nursing',
         'tended_wounds',
-        `Nursed ${patient.name} back to full health.`
+        t('sim.needs.witnessTended', { patient: patient.name })
       );
       trySparkNotionFromObservation(state, critter, 'tended_wounds');
     }
@@ -1150,11 +1189,11 @@ export function stepCritterNeedsAndWork(state: GameState): void {
         addLog(
           state,
           'danger',
-          `${critter.name} is starving! Forage or harvest food immediately!`
+          t('sim.needs.logStarving', { name: critter.name })
         );
       }
       if (critter.needs.health <= 0) {
-        addLog(state, 'danger', `${critter.name} has perished from starvation.`);
+        addLog(state, 'danger', t('sim.needs.logStarvedDead', { name: critter.name }));
         deadIds.push(critter.id);
         continue;
       }
@@ -1203,7 +1242,7 @@ export function stepCritterNeedsAndWork(state: GameState): void {
     ) {
       critter.needs.health = Math.max(0, critter.needs.health - SMOKE_HEALTH_DRAIN_PER_TICK);
       if (critter.needs.health <= 0) {
-        addLog(state, 'danger', `${critter.name} succumbed to choking underground smoke.`);
+        addLog(state, 'danger', t('sim.needs.logSmokeDead', { name: critter.name }));
         deadIds.push(critter.id);
         continue;
       }
@@ -1398,10 +1437,22 @@ export function stepCritterNeedsAndWork(state: GameState): void {
                   addLog(
                     state,
                     'discovery',
-                    `${critter.name} conveyed "${notionDef?.name ?? moved.defId}" to ${shaman.name} at ${wsChamber.name}.`,
+                    t('sim.needs.logConveyed', {
+                      submitter: critter.name,
+                      notion: notionDef?.name ?? moved.defId,
+                      shaman: shaman.name,
+                      chamber: wsChamber.name
+                    }),
                     {
-                      title: `Notion Conveyed: ${notionDef?.name ?? moved.defId}`,
-                      detail: `${critter.name} shared "${notionDef?.name ?? moved.defId}" with ${shaman.name} in ${wsChamber.name}. It is now ready to ponder!`,
+                      title: t('sim.needs.conveyedTitle', {
+                        notion: notionDef?.name ?? moved.defId
+                      }),
+                      detail: t('sim.needs.conveyedDetail', {
+                        submitter: critter.name,
+                        notion: notionDef?.name ?? moved.defId,
+                        shaman: shaman.name,
+                        chamber: wsChamber.name
+                      }),
                       focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
                       openModal: 'mind'
                     }
@@ -1554,7 +1605,7 @@ export function stepCritterNeedsAndWork(state: GameState): void {
     addLog(
       state,
       'danger',
-      'Silence falls over the cavern... Not a single living critter remains.'
+      t('sim.needs.logGameOver')
     );
   }
 }

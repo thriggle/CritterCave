@@ -11,6 +11,7 @@ import {
   WORLD_WIDTH
 } from './data/constants';
 import { getIntroLootPointCost, INTRO_LOOT_CATALOG } from './data/introMap';
+import { t } from './data/strings';
 import { DevToolkitController, initDevToolkit } from './devtools/studio';
 import {
   downloadSaveFile,
@@ -33,7 +34,11 @@ import {
   toggleCritterBreeding
 } from './sim/breeding';
 import { stepSimulation } from './sim/engine';
-import { createTitleGameState } from './sim/factory';
+import {
+  createTitleGameState,
+  generateCritterName,
+  renameCritter
+} from './sim/factory';
 import { Point2D } from './sim/graph';
 import { queueEggHaulToNest, toggleEggNestAutoGather } from './sim/incubation';
 import {
@@ -76,6 +81,8 @@ import {
   dispatchRegionalMission,
   dispatchSurfaceForage,
   MISSION_TYPE_META,
+  MissionChoiceOutcome,
+  recallMission,
   resolveMissionChoice,
   toggleCaveForageCategory,
   toggleShamanForageAutoPilot
@@ -131,6 +138,7 @@ import {
   renderBottomBarHtml,
   renderSystemModalHtml,
   RosterColumnPrefs,
+  RosterRenameState,
   RosterSortState,
   toggleRosterDomainColumn,
   toggleRosterSort
@@ -158,8 +166,15 @@ class CritterCaveApp {
     ...DEFAULT_ROSTER_COLUMN_PREFS,
     visibleDomains: [...DEFAULT_ROSTER_COLUMN_PREFS.visibleDomains]
   };
+  private rosterRename: RosterRenameState = {
+    critterId: null,
+    draft: ''
+  };
+  private pendingFocusRenameInput = false;
+  private pendingSyncRenameInputValue = false;
   private quickStartOpen = false;
   private contemplationOpen = false;
+  private missionOutcome: MissionChoiceOutcome | null = null;
   private audioPopoverOpen = false;
   private mobileMenuOpen = false;
   private resourcePopoverOpen = false;
@@ -167,7 +182,7 @@ class CritterCaveApp {
   private draftSelection: IntroLootId[] = ['grub_spores', 'ember_jar'];
   private lastActionError: string | null = null;
   private pendingCollapseChamberId: string | null = null;
-  private lastAutosaveLabel = 'not yet';
+  private lastAutosaveLabel = t('common.notYet');
   private wasCompact = window.innerWidth < MOBILE_BREAKPOINT_PX;
   private sheetDragStartY: number | null = null;
   private suppressNextSheetClick = false;
@@ -210,6 +225,7 @@ class CritterCaveApp {
         audioManager.resetDeltas(this.state);
         this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
         this.pendingCollapseChamberId = null;
+        this.missionOutcome = null;
         this.syncDom(true);
       },
       notifyStateChanged: () => {
@@ -333,6 +349,8 @@ class CritterCaveApp {
           this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
         } else if (this.pendingCollapseChamberId !== null) {
           this.pendingCollapseChamberId = null;
+        } else if (this.missionOutcome !== null) {
+          this.missionOutcome = null;
         } else if (this.state.tutorial?.activePrompt) {
           dismissActiveTutorialPrompt(this.state);
         } else if (this.contemplationOpen) {
@@ -361,9 +379,46 @@ class CritterCaveApp {
       this.syncDom(true);
     });
 
+    overlay.addEventListener('keydown', (e) => {
+      const input = e.target as HTMLInputElement | null;
+      if (!input || input.id !== 'roster-rename-input') return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        const critterId = input.dataset.critterId ?? this.rosterRename.critterId;
+        this.lastActionError = null;
+        if (critterId) {
+          this.rosterRename.draft = input.value;
+          const res = renameCritter(this.state, critterId, input.value);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+            this.pendingFocusRenameInput = true;
+          } else {
+            this.rosterRename = { critterId: null, draft: '' };
+            if (res.changed) {
+              audioManager.playUiTap();
+              this.triggerAutosave();
+            }
+          }
+        }
+        this.syncDom(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.rosterRename = { critterId: null, draft: '' };
+        this.lastActionError = null;
+        this.syncDom(true);
+      }
+    });
+
     overlay.addEventListener('input', (e) => {
       const input = e.target as HTMLInputElement | null;
-      if (!input || !input.dataset.audioSlider) return;
+      if (!input) return;
+      if (input.id === 'roster-rename-input') {
+        this.rosterRename.draft = input.value;
+        return;
+      }
+      if (!input.dataset.audioSlider) return;
       const key = input.dataset.audioSlider as keyof Pick<
         AudioPrefs,
         'masterVolume' | 'musicVolume' | 'ambientVolume'
@@ -382,8 +437,8 @@ class CritterCaveApp {
         const inMobileMenu = Boolean(muteBtn.closest('.mobile-menu-popover'));
         muteBtn.textContent = inMobileMenu
           ? effectiveMuted
-            ? '🔇 Muted'
-            : '🔊 Sound On'
+            ? t('hud.audio.mutedLabel')
+            : t('hud.audio.soundOnLabel')
           : effectiveMuted
             ? '🔇'
             : '🔊';
@@ -471,6 +526,7 @@ class CritterCaveApp {
         this.state = startBurningVillageIntro(this.state);
         audioManager.resetDeltas(this.state);
         audioManager.playUiTap();
+        this.missionOutcome = null;
         this.mobileMenuOpen = false;
         this.resourcePopoverOpen = false;
         this.inspectorSheetState = 'closed';
@@ -512,6 +568,7 @@ class CritterCaveApp {
           audioManager.resetDeltas(this.state);
           audioManager.playUiTap();
           this.quickStartOpen = false;
+          this.missionOutcome = null;
           this.inspectorSheetState = 'closed';
           this.fitCameraForCurrentScene(true);
           this.triggerAutosave();
@@ -526,10 +583,11 @@ class CritterCaveApp {
           this.state = res.saveFile.state;
           audioManager.resetDeltas(this.state);
           audioManager.playUiTap();
+          this.missionOutcome = null;
           this.inspectorSheetState = 'closed';
           this.fitCameraForCurrentScene(true);
         } else {
-          alert(`Could not load autosave: ${res.error}`);
+          alert(t('main.alert.autosaveFailed', { error: res.error }));
         }
         break;
       }
@@ -537,6 +595,7 @@ class CritterCaveApp {
         this.state = startFallenCaveEscapeIntro(this.state);
         audioManager.resetDeltas(this.state);
         audioManager.playUiTap();
+        this.missionOutcome = null;
         this.inspectorSheetState = 'closed';
         this.fitCameraForCurrentScene(true);
         break;
@@ -545,11 +604,14 @@ class CritterCaveApp {
         this.state = createTitleGameState(Date.now() >>> 0);
         audioManager.resetDeltas(this.state);
         this.quickStartOpen = false;
+        this.contemplationOpen = false;
+        this.missionOutcome = null;
         this.audioPopoverOpen = false;
         this.mobileMenuOpen = false;
         this.resourcePopoverOpen = false;
         this.inspectorSheetState = 'closed';
         this.pendingCollapseChamberId = null;
+        this.rosterRename = { critterId: null, draft: '' };
         break;
       }
       case 'intro-move': {
@@ -627,6 +689,9 @@ class CritterCaveApp {
         this.resourcePopoverOpen = false;
         if (this.activeModal !== 'log') {
           this.selectedLogId = null;
+        }
+        if (this.activeModal !== 'roster') {
+          this.rosterRename = { critterId: null, draft: '' };
         }
         break;
       }
@@ -782,7 +847,7 @@ class CritterCaveApp {
               (e) => e.caveId === cave.id && e.nestedSlotIndex === null
             );
             if (!candidate) {
-              this.lastActionError = 'No loose floor eggs available to haul into this Egg Nest.';
+              this.lastActionError = t('main.error.noLooseEggs');
             } else {
               const res = queueEggHaulToNest(this.state, candidate.id, data.chamberId);
               if (!res.ok) this.lastActionError = res.error;
@@ -852,6 +917,52 @@ class CritterCaveApp {
         }
         break;
       }
+      case 'start-critter-rename': {
+        const critter = data.critterId ? this.state.critters[data.critterId] : undefined;
+        if (critter && critter.needs.health > 0) {
+          this.rosterRename = { critterId: critter.id, draft: critter.name };
+          this.pendingFocusRenameInput = true;
+        }
+        break;
+      }
+      case 'randomize-critter-name': {
+        const critterId = data.critterId ?? this.rosterRename.critterId;
+        const critter = critterId ? this.state.critters[critterId] : undefined;
+        if (critter && critter.needs.health > 0) {
+          this.rosterRename = {
+            critterId: critter.id,
+            draft: generateCritterName(this.state)
+          };
+          this.pendingSyncRenameInputValue = true;
+          this.pendingFocusRenameInput = true;
+          audioManager.playUiTap();
+        }
+        break;
+      }
+      case 'save-critter-name': {
+        const critterId = data.critterId ?? this.rosterRename.critterId;
+        const inputEl = document.getElementById('roster-rename-input') as HTMLInputElement | null;
+        const rawName = inputEl ? inputEl.value : this.rosterRename.draft;
+        if (critterId) {
+          this.rosterRename.draft = rawName;
+          const res = renameCritter(this.state, critterId, rawName);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+            this.pendingFocusRenameInput = true;
+          } else {
+            this.rosterRename = { critterId: null, draft: '' };
+            if (res.changed) {
+              audioManager.playUiTap();
+              this.triggerAutosave();
+            }
+          }
+        }
+        break;
+      }
+      case 'cancel-critter-rename': {
+        this.rosterRename = { critterId: null, draft: '' };
+        break;
+      }
       case 'assign-workshop-apprentice': {
         const chamberId = data.chamberId;
         const slotIndex = Number(data.slotIndex);
@@ -885,8 +996,8 @@ class CritterCaveApp {
           if (!picked) {
             this.lastActionError =
               livingShamans.length === 0
-                ? 'No surviving adult worker available to self-awaken.'
-                : 'No Mentally Gifted worker available (needs mental trait sum ≥ 26, savant trait ≥ 9, or Arcane ≥ 30 with sum ≥ 22).';
+                ? t('main.error.noSelfAwakenWorker')
+                : t('main.error.noGiftedWorker');
           } else {
             const res = assignCritterToTarget(
               this.state,
@@ -916,6 +1027,7 @@ class CritterCaveApp {
           this.inspectorSheetState = 'peek';
           this.pendingCollapseChamberId = null;
           this.activeModal = 'none';
+          this.rosterRename = { critterId: null, draft: '' };
         }
         break;
       }
@@ -955,7 +1067,10 @@ class CritterCaveApp {
               data.critterId
             ];
           } else {
-            this.lastActionError = `${MISSION_TYPE_META[this.missionBoardSelection.type].label} allows up to ${maxSq} critter(s).`;
+            this.lastActionError = t('main.error.missionMaxSquad', {
+              label: MISSION_TYPE_META[this.missionBoardSelection.type].label,
+              max: maxSq
+            });
           }
         }
         break;
@@ -1016,8 +1131,8 @@ class CritterCaveApp {
             this.state.pendingEvents.unshift({
               id: `ev_parley_${raid.id}_${this.state.tick}`,
               tick: this.state.tick,
-              title: `Parley: ${raid.label}`,
-              body: `Speaking in Crude Outsider Tongue, you hail the raiders across the cavern entrance. Choose an offer to turn them back:`,
+              title: t('main.parley.title', { label: raid.label }),
+              body: t('main.parley.body'),
               tone: 'warning',
               raidId: raid.id,
               choices: [
@@ -1030,8 +1145,8 @@ class CritterCaveApp {
                   })),
                 {
                   id: 'cancel',
-                  label: 'Break Off Talks (Keep Fighting)',
-                  description: 'Resume defending the warren.'
+                  label: t('main.parley.cancelLabel'),
+                  description: t('main.parley.cancelDesc')
                 }
               ]
             });
@@ -1287,7 +1402,7 @@ class CritterCaveApp {
         if (data.chamberId) {
           const picked = this.pickAssignableAdult(data.chamberId, null);
           if (!picked) {
-            this.lastActionError = 'No unassigned or available adult critter.';
+            this.lastActionError = t('main.error.noAvailableAdult');
           } else {
             const res = assignCritterToTarget(
               this.state,
@@ -1337,7 +1452,7 @@ class CritterCaveApp {
           } else {
             const picked = this.pickAssignableAdult(chamberId, slotIndex);
             if (!picked) {
-              this.lastActionError = 'No other available adult critter to assign.';
+              this.lastActionError = t('main.error.noOtherAvailableAdult');
             } else {
               const res = assignCritterToTarget(
                 this.state,
@@ -1378,7 +1493,11 @@ class CritterCaveApp {
       case 'resolve-event': {
         const frontEvent = this.state.pendingEvents[0];
         if (data.missionId) {
-          resolveMissionChoice(this.state, data.missionId, data.choiceId ?? 'engage');
+          this.missionOutcome = resolveMissionChoice(
+            this.state,
+            data.missionId,
+            data.choiceId ?? 'engage'
+          );
         } else if (frontEvent?.raidId) {
           this.state.pendingEvents.shift();
           if (data.choiceId && data.choiceId !== 'cancel') {
@@ -1400,6 +1519,22 @@ class CritterCaveApp {
         }
         break;
       }
+      case 'continue-mission-outcome': {
+        this.missionOutcome = null;
+        break;
+      }
+      case 'return-from-mission-outcome': {
+        if (data.missionId) {
+          recallMission(this.state, data.missionId);
+        }
+        this.missionOutcome = null;
+        break;
+      }
+      case 'open-mind-from-outcome': {
+        this.missionOutcome = null;
+        this.activeModal = 'mind';
+        break;
+      }
     }
   }
 
@@ -1414,7 +1549,7 @@ class CritterCaveApp {
         c.role === 'shaman'
     );
     if (livingShamans.length === 0) {
-      return { ok: false, error: 'No living Shaman in this cave to staff the Workshop.' };
+      return { ok: false, error: t('main.error.noLivingShaman') };
     }
 
     const candidates = livingShamans.filter(
@@ -1426,7 +1561,7 @@ class CritterCaveApp {
         )
     );
     if (candidates.length === 0) {
-      return { ok: false, error: 'Your Shaman is already staffed in this Workshop.' };
+      return { ok: false, error: t('main.error.shamanAlreadyStaffed') };
     }
 
     const available = candidates.filter((c) => c.assignment.mode !== 'mission');
@@ -1434,7 +1569,7 @@ class CritterCaveApp {
       const names = candidates.map((c) => c.name).join(', ');
       return {
         ok: false,
-        error: `Shaman ${names} is currently busy on a surface mission and cannot staff the Workshop yet.`
+        error: t('main.error.shamanOnMission', { names })
       };
     }
 
@@ -1601,7 +1736,7 @@ class CritterCaveApp {
         else audioManager.playUiTap();
         this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
       } else {
-        this.lastActionError = 'Click another chamber within range to connect a cross-tunnel.';
+        this.lastActionError = t('main.error.crossTunnelClick');
       }
       this.syncDom(true);
       return;
@@ -1620,7 +1755,7 @@ class CritterCaveApp {
     const text = await file.text();
     const res = importSave(text);
     if (!res.ok) {
-      alert(`Save Import Failed: ${res.error}`);
+      alert(t('main.alert.importFailed', { error: res.error }));
       return;
     }
     this.state = res.saveFile.state;
@@ -1629,6 +1764,7 @@ class CritterCaveApp {
     this.pendingCollapseChamberId = null;
     this.activeModal = 'none';
     this.quickStartOpen = false;
+    this.missionOutcome = null;
     this.mobileMenuOpen = false;
     this.resourcePopoverOpen = false;
     this.inspectorSheetState = 'closed';
@@ -1725,6 +1861,14 @@ class CritterCaveApp {
       this.elBottomBar,
       renderBottomBarHtml(this.state, this.activeModal)
     );
+    if (this.rosterRename.critterId) {
+      const target = this.state.critters[this.rosterRename.critterId];
+      if (this.activeModal !== 'roster' || !target || target.needs.health <= 0) {
+        this.rosterRename = { critterId: null, draft: '' };
+        this.pendingFocusRenameInput = false;
+        this.pendingSyncRenameInputValue = false;
+      }
+    }
     this.elSystemModal.classList.toggle('roster-modal', this.activeModal === 'roster');
     this.patchElement(
       'systemModal',
@@ -1736,15 +1880,31 @@ class CritterCaveApp {
         this.selectedLogId,
         this.missionBoardSelection,
         this.rosterSort,
-        this.rosterColumns
+        this.rosterColumns,
+        this.rosterRename
       )
     );
+    if (this.pendingSyncRenameInputValue || this.pendingFocusRenameInput) {
+      const inputEl = document.getElementById('roster-rename-input') as HTMLInputElement | null;
+      if (inputEl) {
+        if (this.pendingSyncRenameInputValue) {
+          inputEl.value = this.rosterRename.draft;
+        }
+        if (this.pendingFocusRenameInput) {
+          inputEl.focus();
+          inputEl.select();
+        }
+      }
+      this.pendingSyncRenameInputValue = false;
+      this.pendingFocusRenameInput = false;
+    }
 
     const backdropHtml = renderBackdropModalHtml(
       this.state,
       this.quickStartOpen,
       this.draftSelection,
-      this.contemplationOpen
+      this.contemplationOpen,
+      this.missionOutcome
     );
     this.patchElement('backdrop', this.elBackdrop, backdropHtml ?? '');
   }
@@ -1770,6 +1930,7 @@ class CritterCaveApp {
 
     // Fixed-timestep simulation accumulator (auto-pauses whenever any modal dialog is open)
     const modalBlocking =
+      this.missionOutcome !== null ||
       this.state.pendingEvents.length > 0 ||
       Boolean(this.state.tutorial?.activePrompt) ||
       this.contemplationOpen ||

@@ -12,6 +12,7 @@ import {
   SURFACE_POS
 } from '../data/constants';
 import { BASELINE_DAY1_FACTS, FACT_CATALOG, NOTION_CATALOG } from '../data/progression';
+import { t, tList } from '../data/strings';
 import {
   ALL_FORAGE_CATEGORIES,
   Cave,
@@ -47,28 +48,11 @@ import {
 } from './stats';
 import { createInitialTutorialState, stepTutorialMilestones } from './tutorial';
 
-const CRITTER_NAMES = [
-  'Pip',
-  'Soot',
-  'Nibble',
-  'Bramble',
-  'Pebble',
-  'Skitter',
-  'Flint',
-  'Mote',
-  'Cinder',
-  'Moss',
-  'Tinker',
-  'Crumb',
-  'Grit',
-  'Clover'
-];
-
-const POCKET_NAMES: Record<Exclude<ElementalTag, 'none'>, string[]> = {
-  earth: ['Loam Seam', 'Ochre Geode', 'Root-Bound Cavern', 'Granite Pocket'],
-  water: ['Dripping Grotto', 'Spring Seep', 'Dewstone Hollow', 'Weeping Pool'],
-  fire: ['Brimstone Vent', 'Cinder Fissure', 'Magma-Warmed Pocket', 'Smoldering Vein'],
-  arcane: ['Starlight Crystal', 'Humming Quartz', 'Leyline Geode', 'Whispering Vault']
+const POCKET_NAME_KEYS: Record<Exclude<ElementalTag, 'none'>, Parameters<typeof tList>[0]> = {
+  earth: 'sim.factory.pocketNames.earth',
+  water: 'sim.factory.pocketNames.water',
+  fire: 'sim.factory.pocketNames.fire',
+  arcane: 'sim.factory.pocketNames.arcane'
 };
 
 export function addLog(
@@ -196,20 +180,24 @@ export function sparkNotionForCritter(
     state.pendingEvents.push({
       id: nextId(state, 'event'),
       tick: state.tick,
-      title: `Savant Awakening: ${critter.name}'s Vision`,
-      body: `While crystallizing "${def.name}", ${critter.name} (Reflection ${critter.traits.selfReflection}) entered a profound meditative trance. Should the tribe recognize ${critter.name} as a self-awakened Shaman?`,
+      title: t('sim.factory.prodigyTitle', { name: critter.name }),
+      body: t('sim.factory.prodigyBody', {
+        notion: def.name,
+        name: critter.name,
+        refl: critter.traits.selfReflection
+      }),
       tone: 'discovery',
       prodigyCritterId: critter.id,
       choices: [
         {
           id: 'accept_awakening',
-          label: `🪶 Recognize ${critter.name} as Shaman`,
-          description: 'Promotes directly to Shaman (+1 Reflection, +8 Arcane XP).'
+          label: t('sim.factory.prodigyAcceptLabel', { name: critter.name }),
+          description: t('sim.factory.prodigyAcceptDesc')
         },
         {
           id: 'decline_awakening',
-          label: '⛏ Keep Working Quietly (+4 Arcane XP)',
-          description: 'Decline immediate ascension and stay a gifted worker.'
+          label: t('sim.factory.prodigyDeclineLabel'),
+          description: t('sim.factory.prodigyDeclineDesc')
         }
       ]
     });
@@ -257,7 +245,7 @@ export function createDefaultWorldState(): WorldState {
     nodes: {
       world_home_cave: {
         id: 'world_home_cave',
-        name: 'Craghollow Peak',
+        name: t('sim.factory.world.homeCave'),
         type: 'cave',
         pos: { x: 420, y: 340 },
         discovered: true,
@@ -265,7 +253,7 @@ export function createDefaultWorldState(): WorldState {
       },
       world_nearby_woods: {
         id: 'world_nearby_woods',
-        name: 'Bramblewood Fringe',
+        name: t('sim.factory.world.woods'),
         type: 'forest',
         pos: { x: 280, y: 410 },
         discovered: true,
@@ -273,7 +261,7 @@ export function createDefaultWorldState(): WorldState {
       },
       world_creek: {
         id: 'world_creek',
-        name: 'Silver-Moss Run',
+        name: t('sim.factory.world.creek'),
         type: 'river',
         pos: { x: 350, y: 520 },
         discovered: false,
@@ -281,7 +269,7 @@ export function createDefaultWorldState(): WorldState {
       },
       world_burned_ruins: {
         id: 'world_burned_ruins',
-        name: 'Ashen Village Ruins',
+        name: t('sim.factory.world.ruins'),
         type: 'ruins',
         pos: { x: 165, y: 485 },
         discovered: true,
@@ -289,7 +277,7 @@ export function createDefaultWorldState(): WorldState {
       },
       world_human_hamlet: {
         id: 'world_human_hamlet',
-        name: 'Oakhaven Stead',
+        name: t('sim.factory.world.hamlet'),
         type: 'village',
         pos: { x: 640, y: 490 },
         discovered: false,
@@ -297,7 +285,7 @@ export function createDefaultWorldState(): WorldState {
       },
       world_watch_castle: {
         id: 'world_watch_castle',
-        name: 'Highmark Keep',
+        name: t('sim.factory.world.castle'),
         type: 'castle',
         pos: { x: 860, y: 320 },
         discovered: false,
@@ -386,7 +374,7 @@ function generateGeologicalPockets(state: GameState): Record<string, GeologicalP
       else elementalTag = 'water';
     }
 
-    const names = POCKET_NAMES[elementalTag];
+    const names = tList(POCKET_NAME_KEYS[elementalTag]);
     const baseName = names[nextInt(state, 0, names.length - 1)];
     const id = nextId(state, 'pocket');
     pockets[id] = {
@@ -401,6 +389,137 @@ function generateGeologicalPockets(state: GameState): Record<string, GeologicalP
   }
 
   return pockets;
+}
+
+export const MAX_CRITTER_NAME_LENGTH = 40;
+const COMPOUND_NAME_CHANCE = 0.6;
+const EPITHET_CHANCE = 0.15;
+const UNIQUE_NAME_MAX_RETRIES = 5;
+
+export function joinNameSegments(prefix: string, suffix: string): string {
+  const trimmedPrefix = prefix.trim();
+  const trimmedSuffix = suffix.trim();
+  if (!trimmedPrefix) return trimmedSuffix;
+  if (!trimmedSuffix) return trimmedPrefix;
+  if (trimmedPrefix.toLowerCase() === trimmedSuffix.toLowerCase()) {
+    return `${trimmedPrefix}-${trimmedSuffix.toLowerCase()}`;
+  }
+  return `${trimmedPrefix}${trimmedSuffix.toLowerCase()}`;
+}
+
+function rollRawCritterName(
+  state: GameState,
+  pools: {
+    singles: string[];
+    prefixes: string[];
+    suffixes: string[];
+    epithets: string[];
+  }
+): string {
+  const canSingle = pools.singles.length > 0;
+  const canCompound = pools.prefixes.length > 0 && pools.suffixes.length > 0;
+
+  let baseName: string;
+  if (canSingle && canCompound) {
+    if (nextRandom(state) < COMPOUND_NAME_CHANCE) {
+      const prefix = pools.prefixes[nextInt(state, 0, pools.prefixes.length - 1)];
+      const suffix = pools.suffixes[nextInt(state, 0, pools.suffixes.length - 1)];
+      baseName = joinNameSegments(prefix, suffix);
+    } else {
+      baseName = pools.singles[nextInt(state, 0, pools.singles.length - 1)];
+    }
+  } else if (canCompound) {
+    const prefix = pools.prefixes[nextInt(state, 0, pools.prefixes.length - 1)];
+    const suffix = pools.suffixes[nextInt(state, 0, pools.suffixes.length - 1)];
+    baseName = joinNameSegments(prefix, suffix);
+  } else if (canSingle) {
+    baseName = pools.singles[nextInt(state, 0, pools.singles.length - 1)];
+  } else if (pools.prefixes.length > 0) {
+    baseName = pools.prefixes[nextInt(state, 0, pools.prefixes.length - 1)];
+  } else if (pools.suffixes.length > 0) {
+    baseName = pools.suffixes[nextInt(state, 0, pools.suffixes.length - 1)];
+  } else {
+    return t('common.critter');
+  }
+
+  if (pools.epithets.length > 0 && nextRandom(state) < EPITHET_CHANCE) {
+    const epithet = pools.epithets[nextInt(state, 0, pools.epithets.length - 1)];
+    return `${baseName} ${epithet}`;
+  }
+  return baseName;
+}
+
+export function generateCritterName(state: GameState): string {
+  const pools = {
+    singles: tList('sim.factory.critterNames'),
+    prefixes: tList('sim.factory.critterNamePrefixes'),
+    suffixes: tList('sim.factory.critterNameSuffixes'),
+    epithets: tList('sim.factory.critterNameEpithets')
+  };
+  const usedNames = new Set(
+    Object.values(state.critters)
+      .filter((c) => c.needs.health > 0)
+      .map((c) => c.name)
+  );
+
+  let candidate = rollRawCritterName(state, pools);
+  for (
+    let attempt = 0;
+    attempt < UNIQUE_NAME_MAX_RETRIES && usedNames.has(candidate);
+    attempt++
+  ) {
+    candidate = rollRawCritterName(state, pools);
+  }
+  return candidate;
+}
+
+export function normalizeCritterName(
+  rawName: string
+): { ok: true; name: string } | { ok: false; error: string } {
+  const collapsed = rawName.trim().replace(/\s+/g, ' ');
+  if (collapsed.length === 0) {
+    return { ok: false, error: t('sim.factory.errorEmptyName') };
+  }
+  if (Array.from(collapsed).length > MAX_CRITTER_NAME_LENGTH) {
+    return {
+      ok: false,
+      error: t('sim.factory.errorNameTooLong', { max: MAX_CRITTER_NAME_LENGTH })
+    };
+  }
+  return { ok: true, name: collapsed };
+}
+
+export function renameCritter(
+  state: GameState,
+  critterId: string,
+  rawName: string
+): { ok: true; name: string; changed: boolean } | { ok: false; error: string } {
+  const critter = state.critters[critterId];
+  if (!critter || critter.needs.health <= 0) {
+    return { ok: false, error: t('sim.factory.errorCritterNotFound') };
+  }
+  const normalized = normalizeCritterName(rawName);
+  if (!normalized.ok) {
+    return normalized;
+  }
+  if (critter.name === normalized.name) {
+    return { ok: true, name: critter.name, changed: false };
+  }
+  const oldName = critter.name;
+  critter.name = normalized.name;
+  addLog(
+    state,
+    'info',
+    t('sim.factory.logRenamed', { oldName, newName: normalized.name }),
+    {
+      focusEntity: {
+        type: 'critter',
+        id: critter.id,
+        label: normalized.name
+      }
+    }
+  );
+  return { ok: true, name: normalized.name, changed: true };
 }
 
 export function createCritterEntity(
@@ -421,13 +540,7 @@ export function createCritterEntity(
   }
 ): Critter {
   const id = nextId(state, 'critter');
-  const usedNames = new Set(Object.values(state.critters).map((c) => c.name));
-  const available = CRITTER_NAMES.filter((n) => !usedNames.has(n));
-  const chosenName =
-    params.name ??
-    (available.length > 0
-      ? available[nextInt(state, 0, available.length - 1)]
-      : `Kobold #${state.nextIdCounter}`);
+  const chosenName = params.name ?? generateCritterName(state);
 
   const isShaman = params.role === 'shaman';
   const isHatchling = params.role === 'hatchling';
@@ -615,7 +728,7 @@ export function initializeDay1CaveState(
 
   const starterChamber: Chamber = {
     id: starterChamberId,
-    name: 'Sanctuary Hollow',
+    name: t('sim.factory.starterChamber'),
     size: 'small',
     pos: { ...STARTER_CHAMBER_POS },
     excavated: true,
@@ -636,10 +749,11 @@ export function initializeDay1CaveState(
     }
   };
 
-  const romanGen = lineage.generation > 1 ? ` (Gen ${lineage.generation})` : '';
+  const romanGen =
+    lineage.generation > 1 ? t('sim.factory.caveGenSuffix', { gen: lineage.generation }) : '';
   const cave: Cave = {
     id: caveId,
-    name: `Emberhollow Refuge${romanGen}`,
+    name: t('sim.factory.caveName', { genSuffix: romanGen }),
     worldNodeId: 'world_home_cave',
     surfacePos: { ...SURFACE_POS },
     metrics: {
@@ -778,13 +892,13 @@ export function initializeDay1CaveState(
     addLog(
       state,
       'warning',
-      `${shaman.name} tumbled singed into the mountain cleft, clutching the sacred egg into cool darkness.`
+      t('sim.factory.arrivalEmergency', { shaman: shaman.name })
     );
   } else {
     addLog(
       state,
       'good',
-      `${shaman.name} slipped into a quiet mountain hollow as distant smoke faded behind the ridge.`
+      t('sim.factory.arrivalClean', { shaman: shaman.name })
     );
   }
 
@@ -794,7 +908,11 @@ export function initializeDay1CaveState(
     addLog(
       state,
       'discovery',
-      `Ancestral Memory (Gen ${lineage.generation}): ${shaman.name} recalls the fallen tribe's secret of ${factName}!`
+      t('sim.factory.ancestralMemory', {
+        gen: lineage.generation,
+        shaman: shaman.name,
+        fact: factName
+      })
     );
   }
 

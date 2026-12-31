@@ -9,6 +9,7 @@ import {
 } from '../data/constants';
 import { getItemDef } from '../data/items';
 import { NOTION_CATALOG } from '../data/progression';
+import { t } from '../data/strings';
 import {
   ALL_JOB_DUTIES,
   Cave,
@@ -337,7 +338,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
       jobs.push({
         id: `job:auto_forage:${cave.id}`,
         kind: 'auto_forage',
-        label: `Auto-Forage Food (${reserve.remainingDays.toFixed(1)}d left)`,
+        label: t('sim.jobs.labelAutoForage', { days: reserve.remainingDays.toFixed(1) }),
         duty: 'forage',
         domain: 'herbology',
         chamberId: 'SURFACE',
@@ -361,7 +362,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
         jobs.push({
           id: `job:dig:${ch.id}`,
           kind: 'dig_chamber',
-          label: `Excavate ${ch.name}`,
+          label: t('sim.jobs.labelDig', { chamber: ch.name }),
           duty: 'dig',
           domain: 'earth',
           chamberId: ch.id,
@@ -380,7 +381,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
         jobs.push({
           id: `job:expand:${ch.id}`,
           kind: 'expand_chamber',
-          label: `Expand ${ch.name}`,
+          label: t('sim.jobs.labelExpand', { chamber: ch.name }),
           duty: 'dig',
           domain: 'earth',
           chamberId: ch.id,
@@ -407,7 +408,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           jobs.push({
             id: `job:build:${ch.id}:${slot.index}`,
             kind: 'build_slot',
-            label: `Build ${def.name} (${ch.name})`,
+            label: t('sim.jobs.labelBuild', { component: def.name, chamber: ch.name }),
             duty: 'build_craft',
             domain: 'crafting',
             chamberId: ch.id,
@@ -437,8 +438,8 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             kind: 'craft_slot',
             label:
               slot.component === 'clayworks' && slot.inscribingFactId
-                ? `Inscribe Tablet (${ch.name})`
-                : `Craft (${ch.name})`,
+                ? t('sim.jobs.labelInscribe', { chamber: ch.name })
+                : t('sim.jobs.labelCraft', { chamber: ch.name }),
             duty: 'build_craft',
             domain: slot.component === 'clayworks' && slot.inscribingFactId ? 'arcane' : 'crafting',
             chamberId: ch.id,
@@ -457,7 +458,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           jobs.push({
             id: `job:farm:${ch.id}:${slot.index}`,
             kind: 'tend_grub_farm',
-            label: `Cultivate Grub Farm (${ch.name})`,
+            label: t('sim.jobs.labelFarm', { chamber: ch.name }),
             duty: 'farm',
             domain: 'herbology',
             chamberId: ch.id,
@@ -475,7 +476,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             jobs.push({
               id: `job:self_awaken:${ch.id}:${slot.index}`,
               kind: 'workshop_study',
-              label: `Self-Awaken Shaman (${ch.name})`,
+              label: t('sim.jobs.labelSelfAwaken', { chamber: ch.name }),
               duty: 'study_heal',
               domain: 'arcane',
               chamberId: ch.id,
@@ -493,8 +494,8 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               id: `job:workshop_mentor:${ch.id}:${slot.index}`,
               kind: hasPendingStudy ? 'workshop_study' : 'workshop_heal',
               label: hasPendingStudy
-                ? `Ponder / Decode (${ch.name})`
-                : `Tend Wounds (${ch.name})`,
+                ? t('sim.jobs.labelPonder', { chamber: ch.name })
+                : t('sim.jobs.labelTendWounds', { chamber: ch.name }),
               duty: 'study_heal',
               domain: hasPendingStudy ? 'arcane' : 'nursing',
               chamberId: ch.id,
@@ -509,7 +510,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             jobs.push({
               id: `job:workshop_apprentice:${ch.id}:${slot.index}`,
               kind: 'workshop_apprentice',
-              label: `Shaman Apprenticeship (${ch.name})`,
+              label: t('sim.jobs.labelApprentice', { chamber: ch.name }),
               duty: 'study_heal',
               domain: 'arcane',
               chamberId: ch.id,
@@ -531,7 +532,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               jobs.push({
                 id: `job:convey_notion:${ch.id}:${slot.index}:${shaman.id}`,
                 kind: 'convey_notion',
-                label: `Report Notion to ${shaman.name} (${ch.name})`,
+                label: t('sim.jobs.labelConvey', { shaman: shaman.name, chamber: ch.name }),
                 duty: 'study_heal',
                 domain: 'social',
                 chamberId: ch.id,
@@ -555,7 +556,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           jobs.push({
             id: `job:egg_nest:${ch.id}:${slot.index}`,
             kind: 'tend_egg_nest',
-            label: `Tend Egg Nest (${ch.name})`,
+            label: t('sim.jobs.labelEggNest', { chamber: ch.name }),
             duty: 'haul_tend',
             domain: 'nursing',
             chamberId: ch.id,
@@ -583,7 +584,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
     jobs.push({
       id: `job:receive_notion:${transfer.id}`,
       kind: 'receive_notion',
-      label: `Receive Notion (${wsChamber.name})`,
+      label: t('sim.jobs.labelReceive', { chamber: wsChamber.name }),
       duty: 'study_heal',
       domain: 'social',
       chamberId: transfer.workshopChamberId,
@@ -844,7 +845,10 @@ export function stepJobBoardAssignments(state: GameState): void {
             addLog(
               state,
               'info',
-              `Auto-Forage: Low food reserve (${cave.foodReserveDays.toFixed(1)}d) sent ${bestCritter.name} to gather rations.`
+              t('sim.jobs.logAutoForage', {
+                days: cave.foodReserveDays.toFixed(1),
+                name: bestCritter.name
+              })
             );
           } else {
             claimedCritterIds.add(bestCritter.id);
@@ -1010,7 +1014,7 @@ export function selectShamanContemplationNotion(
 ): { ok: true; ideaId: string } | { ok: false; error: string } {
   const prompt = getShamanContemplationCandidates(state, 10);
   if (!prompt) {
-    return { ok: false, error: 'No Shaman has unpondered Notions ready to contemplate.' };
+    return { ok: false, error: t('sim.jobs.errorNoCandidates') };
   }
   const promoted = promoteNotionToIdea(state, prompt.shamanId, notionId);
   if (!promoted.ok) return promoted;

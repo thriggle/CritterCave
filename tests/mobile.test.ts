@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_AUDIO_PREFS } from '../src/audio/audioManager';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../src/data/constants';
+import { t } from '../src/data/strings';
 import {
   CameraState,
   clampCameraPan,
@@ -161,8 +162,8 @@ describe('Responsive HUD, Bottom Sheet, Dig Banner & Bottom Bar', () => {
 
     const compactOpen = renderTopLeftHudHtml(state, { compact: true, resourcePopoverOpen: true });
     expect(compactOpen).toContain('class="resource-popover"');
-    expect(compactOpen).toContain('Bulk:');
-    expect(compactOpen).toContain('Wealth:');
+    expect(compactOpen).toContain(t('hud.bulk.label'));
+    expect(compactOpen).toContain(t('hud.wealth.label'));
 
     // Mobile top-right overflow menu closed vs open
     const rightClosed = renderTopRightHudHtml(state, '12:00:00', DEFAULT_AUDIO_PREFS, false, {
@@ -218,7 +219,7 @@ describe('Responsive HUD, Bottom Sheet, Dig Banner & Bottom Bar', () => {
       digSize: 'small' as const
     };
     const digBanner = renderDigToolBannerHtml(state, activeDigTool, 'Too close');
-    expect(digBanner).toContain('Tap cave to place chamber');
+    expect(digBanner).toContain(t('inspector.digBanner.freeform'));
     expect(digBanner).toContain('data-action="cancel-dig-tool"');
     expect(digBanner).toContain('Too close');
     expect(digBanner).not.toContain('data-action="set-dig-size"');
@@ -232,7 +233,7 @@ describe('Responsive HUD, Bottom Sheet, Dig Banner & Bottom Bar', () => {
       { mode: 'cross_tunnel', originChamberId: starterId, digSize: 'small' },
       null
     );
-    expect(crossBanner).toContain('Tap target chamber');
+    expect(crossBanner).toContain(t('inspector.digBanner.cross'));
   });
 
   it('includes both desktop and short mobile labels inside bottom navigation tabs', () => {
@@ -240,12 +241,19 @@ describe('Responsive HUD, Bottom Sheet, Dig Banner & Bottom Bar', () => {
     expect(start.ok).toBe(true);
     if (!start.ok) return;
 
+    const notionCount = Object.values(start.state.critters).reduce(
+      (sum, c) => sum + (c.notions?.length ?? 0),
+      0
+    );
+    const missionCount = Object.values(start.state.missions).filter((m) => !m.resolved).length;
+    const critterCount = Object.values(start.state.critters).filter((c) => c.needs.health > 0).length;
+
     const html = renderBottomBarHtml(start.state, 'none');
     expect(html).toContain('class="tab-label-long"');
     expect(html).toContain('class="tab-label-short"');
-    expect(html).toContain('🧠 Mind [');
-    expect(html).toContain('🧭 Missions [');
-    expect(html).toContain('🦎 Roster [');
-    expect(html).toContain('📜 Log');
+    expect(html).toContain(t('panels.bottom.mindShort', { notions: notionCount }));
+    expect(html).toContain(t('panels.bottom.missionsShort', { count: missionCount }));
+    expect(html).toContain(t('panels.bottom.rosterShort', { count: critterCount }));
+    expect(html).toContain(t('panels.bottom.logShort'));
   });
 });

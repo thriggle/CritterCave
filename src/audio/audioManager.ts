@@ -410,8 +410,7 @@ export function evaluateAudioDeltas(
   if (newLogDelta > 0) {
     const newEntries = state.eventLog.slice(0, Math.min(newLogDelta, 5));
     chronicleDiscovery = newEntries.some(
-      (entry) =>
-        entry.tone === 'discovery' && !(entry.details?.title?.startsWith('Egg Hatched:') ?? false)
+      (entry) => entry.tone === 'discovery' && entry.details?.kind !== 'hatch'
     );
   }
 
