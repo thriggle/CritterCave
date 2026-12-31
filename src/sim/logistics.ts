@@ -48,6 +48,7 @@ import {
   findNearestItemSource,
   findNearestStorageForItem,
   getItemCount,
+  getReservedCaveMaterialCount,
   getSlotMaxFitCount,
   hasAnyItems,
   sumInventoryBulk,
@@ -300,11 +301,17 @@ export function queueSlotComponentBuild(
 
   for (const [itemId, reqAmt] of Object.entries(def.cost)) {
     if (reqAmt <= 0) continue;
-    const have = getItemCount(cave.stockpiles, itemId);
+    const totalStock = getItemCount(cave.stockpiles, itemId);
+    const reserved = getReservedCaveMaterialCount(cave, itemId, { chamberId, slotIndex });
+    const have = Math.max(0, totalStock - reserved);
     if (have < reqAmt) {
+      const itemName = getItemDef(itemId)?.name ?? itemId;
       return {
         ok: false,
-        error: `Need ${reqAmt} ${getItemDef(itemId)?.name ?? itemId} (cave has ${have}).`
+        error:
+          reserved > 0
+            ? `Need ${reqAmt} ${itemName} (${have} unreserved of ${totalStock} in cave; ${reserved} committed to queued builds/crafts).`
+            : `Need ${reqAmt} ${itemName} (cave has ${have}).`
       };
     }
   }
@@ -727,15 +734,26 @@ export function queueSlotEquipmentCraft(
     return { ok: false, error: `Requires discovering ${def.requiredFact} first.` };
   }
 
-  const sameRecipe = slot.craftingItemId === itemId;
+  const addCount = Math.max(1, Math.floor(count));
+  const sameRecipe = slot.craftingItemId === itemId && (slot.craftQueueCount ?? 0) > 0;
+  const targetQueueCount = (sameRecipe ? slot.craftQueueCount ?? 0 : 0) + addCount;
+
   for (const [matId, reqAmt] of Object.entries(def.craftCost)) {
     if (reqAmt <= 0) continue;
-    const alreadyDelivered = sameRecipe ? getItemCount(slot.deliveredMaterials, matId) : 0;
-    const have = getItemCount(cave.stockpiles, matId) + alreadyDelivered;
-    if (have < reqAmt) {
+    const totalNeeded = reqAmt * targetQueueCount;
+    const totalStock = getItemCount(cave.stockpiles, matId);
+    const reservedElsewhere = getReservedCaveMaterialCount(cave, matId, { chamberId, slotIndex });
+    const unreservedStock = Math.max(0, totalStock - reservedElsewhere);
+    const slotDelivered = getItemCount(slot.deliveredMaterials, matId);
+    const have = unreservedStock + slotDelivered;
+    if (have < totalNeeded) {
+      const itemName = getItemDef(matId)?.name ?? matId;
       return {
         ok: false,
-        error: `Need ${reqAmt} ${getItemDef(matId)?.name ?? matId} (cave has ${have}).`
+        error:
+          reservedElsewhere > 0
+            ? `Need ${totalNeeded} ${itemName} (${have} unreserved; ${reservedElsewhere} committed to queued builds/crafts).`
+            : `Need ${totalNeeded} ${itemName} (cave has ${have}).`
       };
     }
   }
@@ -822,11 +840,17 @@ export function installConnectionEnhancement(
 
   for (const [itemId, reqAmt] of Object.entries(def.cost)) {
     if (reqAmt <= 0) continue;
-    const have = getItemCount(cave.stockpiles, itemId);
+    const totalStock = getItemCount(cave.stockpiles, itemId);
+    const reserved = getReservedCaveMaterialCount(cave, itemId);
+    const have = Math.max(0, totalStock - reserved);
     if (have < reqAmt) {
+      const itemName = getItemDef(itemId)?.name ?? itemId;
       return {
         ok: false,
-        error: `Need ${reqAmt} ${getItemDef(itemId)?.name ?? itemId} (cave has ${have}).`
+        error:
+          reserved > 0
+            ? `Need ${reqAmt} ${itemName} (${have} unreserved of ${totalStock} in cave; ${reserved} committed to queued builds/crafts).`
+            : `Need ${reqAmt} ${itemName} (cave has ${have}).`
       };
     }
   }

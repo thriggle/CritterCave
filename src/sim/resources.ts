@@ -187,6 +187,67 @@ export function countCaveBeds(cave: Cave): number {
   return beds;
 }
 
+/**
+ * Sums remaining undelivered material commitments across all active construction
+ * (`slot.buildingComponent`) and equipment crafting (`slot.craftingItemId`) slots in `cave`.
+ * Pass `excludeSlot` to omit a specific slot when validating updates to that slot itself.
+ */
+export function getReservedCaveMaterialCount(
+  cave: Cave,
+  itemId: ItemId,
+  excludeSlot?: { chamberId: string; slotIndex: number }
+): number {
+  let reserved = 0;
+  for (const ch of Object.values(cave.chambers)) {
+    for (const slot of ch.slots) {
+      if (
+        excludeSlot &&
+        excludeSlot.chamberId === ch.id &&
+        excludeSlot.slotIndex === slot.index
+      ) {
+        continue;
+      }
+
+      if (slot.buildingComponent) {
+        const def = COMPONENT_CATALOG[slot.buildingComponent];
+        const req = def?.cost[itemId] ?? 0;
+        if (req > 0) {
+          const delivered = getItemCount(slot.deliveredMaterials, itemId);
+          reserved += Math.max(0, req - delivered);
+        }
+        continue;
+      }
+
+      if (slot.component && slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+        const itemDef = getItemDef(slot.craftingItemId);
+        const unitReq = itemDef?.craftCost?.[itemId] ?? 0;
+        if (unitReq > 0) {
+          const totalReq = unitReq * Math.max(0, slot.craftQueueCount ?? 0);
+          const delivered = getItemCount(slot.deliveredMaterials, itemId);
+          reserved += Math.max(0, totalReq - delivered);
+        }
+      }
+    }
+  }
+  return reserved;
+}
+
+/**
+ * Returns the quantity of `itemId` in `cave.stockpiles` not yet committed to other queued
+ * construction or crafting orders.
+ */
+export function getAvailableCaveMaterialCount(
+  cave: Cave,
+  itemId: ItemId,
+  excludeSlot?: { chamberId: string; slotIndex: number }
+): number {
+  return Math.max(
+    0,
+    getItemCount(cave.stockpiles, itemId) -
+      getReservedCaveMaterialCount(cave, itemId, excludeSlot)
+  );
+}
+
 export function syncCaveStockpiles(cave: Cave, crittersMap: Record<string, Critter>): void {
   const safe = createEmptyInventory();
   const total = createEmptyInventory();

@@ -10,7 +10,9 @@ import { calculateCaveFoodReserve, ensureCritterJobDuties } from '../sim/jobs';
 import { getCraftableItemsForComponent } from '../sim/logistics';
 import {
   formatInventorySummary,
+  getAvailableCaveMaterialCount,
   getItemCount,
+  getReservedCaveMaterialCount,
   getSlotAllowedCategories,
   hasAnyItems,
   sumFoodCount,
@@ -120,10 +122,15 @@ function renderSlotCraftingBenchHtml(
   const recipeRows = recipes
     .map((def) => {
       const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
-      const sameRecipe = slot.craftingItemId === def.id;
+      const sameRecipe = slot.craftingItemId === def.id && (slot.craftQueueCount ?? 0) > 0;
+      const targetQueueCount = (sameRecipe ? slot.craftQueueCount ?? 0 : 0) + 1;
       const canAfford = Object.entries(def.craftCost ?? {}).every(([matId, req]) => {
-        const delivered = sameRecipe ? getItemCount(slot.deliveredMaterials, matId) : 0;
-        return getItemCount(cave.stockpiles, matId) + delivered >= req;
+        const unreserved = getAvailableCaveMaterialCount(cave, matId, {
+          chamberId: chamber.id,
+          slotIndex: slot.index
+        });
+        const delivered = getItemCount(slot.deliveredMaterials, matId);
+        return unreserved + delivered >= req * targetQueueCount;
       });
       const costText = Object.entries(def.craftCost ?? {})
         .filter(([, req]) => req > 0)
@@ -458,12 +465,27 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
             ([itemId, req]) =>
               `${getItemDef(itemId)?.name ?? itemId} ${getItemCount(slot.deliveredMaterials, itemId)}/${req}`
           );
+        const missingParts = Object.entries(def.cost)
+          .filter(([, req]) => req > 0)
+          .map(([itemId, req]) => {
+            const shortfall =
+              req -
+              (getItemCount(slot.deliveredMaterials, itemId) +
+                getItemCount(cave.stockpiles, itemId));
+            return shortfall > 0 ? `${shortfall} ${getItemDef(itemId)?.name ?? itemId}` : null;
+          })
+          .filter((x): x is string => x !== null);
+        const missingWarnHtml =
+          missingParts.length > 0
+            ? `<div class="small-note" style="color:#ffb3ae;">⚠ Waiting for materials: <strong>${missingParts.join(', ')}</strong></div>`
+            : '';
         return `
           <div class="section-card">
             <div class="section-heading">Slot ${slot.index + 1} • Building ${def.name}</div>
             <div class="small-note">
               Hauled Inputs: ${costParts.join(' • ') || 'None'}
             </div>
+            ${missingWarnHtml}
             <div class="progress-track">
               <div class="progress-fill" style="width:${Math.floor(slot.buildProgress)}%"></div>
             </div>
@@ -672,12 +694,40 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
         const def = COMPONENT_CATALOG[compId];
         const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
         const canAfford = Object.entries(def.cost).every(
-          ([itemId, req]) => getItemCount(cave.stockpiles, itemId) >= req
+          ([itemId, req]) =>
+            getAvailableCaveMaterialCount(cave, itemId, {
+              chamberId: chamber.id,
+              slotIndex: slot.index
+            }) >= req
         );
         const costText = Object.entries(def.cost)
           .filter(([, req]) => req > 0)
           .map(([itemId, req]) => `${req} ${getItemDef(itemId)?.name ?? itemId}`)
           .join(', ');
+        const reservedShortfalls = unlocked && !canAfford
+          ? Object.entries(def.cost)
+              .filter(([itemId, req]) => {
+                if (req <= 0) return false;
+                const reserved = getReservedCaveMaterialCount(cave, itemId, {
+                  chamberId: chamber.id,
+                  slotIndex: slot.index
+                });
+                const unreserved = getAvailableCaveMaterialCount(cave, itemId, {
+                  chamberId: chamber.id,
+                  slotIndex: slot.index
+                });
+                return reserved > 0 && unreserved < req;
+              })
+              .map(([itemId]) => {
+                const reserved = getReservedCaveMaterialCount(cave, itemId, {
+                  chamberId: chamber.id,
+                  slotIndex: slot.index
+                });
+                return `${reserved} ${getItemDef(itemId)?.name ?? itemId} reserved`;
+              })
+          : [];
+        const reservedHint =
+          reservedShortfalls.length > 0 ? ` (${reservedShortfalls.join(', ')})` : '';
 
         const reqFactName = def.requiredFact
           ? FACT_CATALOG[def.requiredFact]?.name ?? def.requiredFact
@@ -700,7 +750,7 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
             <div class="build-option-info">
               <span class="build-option-name">${def.name}</span>
               <span class="build-option-cost">
-                ${unlocked ? `Cost: ${costText || 'Free'}` : `🔒 Locked (${lockHint})`}
+                ${unlocked ? `Cost: ${costText || 'Free'}${reservedHint}` : `🔒 Locked (${lockHint})`}
               </span>
             </div>
             <button
@@ -1271,7 +1321,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
       const installed = conn.enhancements.includes(enhId);
       const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
       const canAfford = Object.entries(def.cost).every(
-        ([matId, req]) => getItemCount(cave.stockpiles, matId) >= req
+        ([matId, req]) => getAvailableCaveMaterialCount(cave, matId) >= req
       );
       const costText = Object.entries(def.cost)
         .filter(([, req]) => req > 0)

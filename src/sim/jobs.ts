@@ -6,10 +6,12 @@ import {
   RATION_HUNGER_RESTORE,
   TICKS_PER_DAY
 } from '../data/constants';
+import { getItemDef } from '../data/items';
 import { NOTION_CATALOG } from '../data/progression';
 import {
   ALL_JOB_DUTIES,
   Cave,
+  ChamberSlot,
   CognitiveDomain,
   Critter,
   ForageCategoryTag,
@@ -158,6 +160,16 @@ function countStaffOnTarget(
   );
 }
 
+function slotHasCraftMaterials(cave: Cave, slot: ChamberSlot): boolean {
+  if (!slot.craftingItemId || (slot.craftQueueCount ?? 0) <= 0) return false;
+  const itemDef = getItemDef(slot.craftingItemId);
+  if (!itemDef?.craftCost) return false;
+  return Object.entries(itemDef.craftCost).every(
+    ([matId, req]) =>
+      getItemCount(slot.deliveredMaterials, matId) + getItemCount(cave.stockpiles, matId) >= req
+  );
+}
+
 /**
  * Builds the live list of open jobs in `cave` for idle Free-Agent critters to poll.
  */
@@ -286,7 +298,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
         (slot.craftQueueCount ?? 0) > 0
       ) {
         const openSeats = Math.max(0, compDef.maxWorkers - slotStaff.length);
-        if (openSeats > 0) {
+        if (slotHasCraftMaterials(cave, slot) && openSeats > 0) {
           jobs.push({
             id: `job:craft:${ch.id}:${slot.index}`,
             kind: 'craft_slot',
@@ -450,7 +462,7 @@ function releaseIdleAutoAssignments(state: GameState, cave: Cave, adults: Critte
     }
 
     if (slot.component === 'armory') {
-      if (!slot.craftingItemId || (slot.craftQueueCount ?? 0) <= 0) {
+      if (!slotHasCraftMaterials(cave, slot)) {
         assignCritterToTarget(state, critter.id, 'idle');
       }
     } else if (slot.component === 'egg_nest') {
@@ -464,7 +476,7 @@ function releaseIdleAutoAssignments(state: GameState, cave: Cave, adults: Critte
         assignCritterToTarget(state, critter.id, 'idle');
       }
     } else if (slot.component === 'shaman_workshop') {
-      const isCrafting = Boolean(slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0);
+      const isCrafting = slotHasCraftMaterials(cave, slot);
       const slotStaff = countStaffOnTarget(adults, ch.id, slot.index);
       const hasApprentice = slotStaff.some((w) => w.role === 'worker');
 
