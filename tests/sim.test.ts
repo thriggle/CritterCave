@@ -1331,4 +1331,50 @@ describe('Returning Forager Cargo Preservation & Unbuildable Site Release', () =
     expect(worker.assignment.targetId).toBeNull();
     expect(worker.assignment.slotIndex).toBeNull();
   });
+
+  it('prevents double-booking unreserved materials across queued builds, equipment crafts, and tunnel enhancements', () => {
+    const start = startQuickStartDay1(createTitleGameState(9804), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    state.progression.facts.push('fire_pit', 'grub_farm', 'ladders');
+
+    const chA = makeBuiltChamber(state, 'chamber_starter', { x: 409, y: 223 }, [null]);
+    const chB = makeBuiltChamber(state, 'chamber_starter', { x: 458, y: 325 }, [null]);
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 388, y: 427 }, ['shaman_workshop']);
+
+    // Stock plenty of stone/clay/vines, and exactly 3 wood (matching the Fire Pit + Grub Farm bug)
+    const stash = cave.chambers['chamber_starter'].slots[0].stored;
+    addItemCount(stash, 'stone', 12);
+    addItemCount(stash, 'clay', 8);
+    addItemCount(stash, 'vines', 4);
+    addItemCount(stash, 'wood', 3);
+    syncCaveStockpiles(cave, state.critters);
+
+    // 1. Queueing Fire Pit (costs 2 wood) succeeds, leaving 1 unreserved wood
+    expect(queueSlotComponentBuild(state, chA.id, 0, 'fire_pit').ok).toBe(true);
+
+    // 2. Queueing Grub Farm (costs 2 wood) immediately rejects instead of stranding at 1/2 wood
+    const secondBuild = queueSlotComponentBuild(state, chB.id, 0, 'grub_farm');
+    expect(secondBuild.ok).toBe(false);
+    if (!secondBuild.ok) {
+      expect(secondBuild.error).toContain('committed to queued builds/crafts');
+    }
+    expect(chB.slots[0].buildingComponent).toBeNull();
+
+    // 3. Queueing a Grub-Prod Stick craft (costs 2 wood) or Rope Ladder enhancement (costs 3 wood) also rejects
+    expect(queueSlotEquipmentCraft(state, ws.id, 0, 'grub_farming_stick', 1).ok).toBe(false);
+    expect(installConnectionEnhancement(state, 'conn_entrance', 'ladder').ok).toBe(false);
+
+    // 4. Adding +1 more wood (4 total: 2 reserved for Fire Pit, 2 unreserved) allows queueing either craft or second build
+    addItemCount(stash, 'wood', 1);
+    syncCaveStockpiles(cave, state.critters);
+    expect(queueSlotEquipmentCraft(state, ws.id, 0, 'grub_farming_stick', 1).ok).toBe(true);
+
+    // Now 2 wood reserved by Fire Pit + 2 wood reserved by Grub-Prod Stick = 4 committed -> Grub Farm still rejected!
+    const thirdAttempt = queueSlotComponentBuild(state, chB.id, 0, 'grub_farm');
+    expect(thirdAttempt.ok).toBe(false);
+  });
 });
