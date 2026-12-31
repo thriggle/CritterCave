@@ -11,6 +11,7 @@ import {
   NotionDefinition,
   NotionTriggerType
 } from '../data/progression';
+import { t } from '../data/strings';
 import {
   Cave,
   ChamberSlot,
@@ -59,22 +60,34 @@ interface TabletDefCompat {
 const FALLBACK_TABLETS: Record<string, TabletDefCompat> = {
   tablet_1: {
     id: 'tablet_1',
-    name: 'First Basalt Tablet',
-    description: 'Weathered draconic glyphs chronicling the ancient compact between Wyrms and cave-kin.',
+    get name() {
+      return t('sim.progression.fallbackTablet1.name');
+    },
+    get description() {
+      return t('sim.progression.fallbackTablet1.desc');
+    },
     decodeTicks: 420,
     unlocksFactId: 'draconic_lore_1'
   },
   tablet_2: {
     id: 'tablet_2',
-    name: 'Second Basalt Tablet',
-    description: 'Chiseled verses describing tribute Vaults and shimmering hoard resonance.',
+    get name() {
+      return t('sim.progression.fallbackTablet2.name');
+    },
+    get description() {
+      return t('sim.progression.fallbackTablet2.desc');
+    },
     decodeTicks: 520,
     unlocksFactId: 'draconic_lore_2'
   },
   tablet_3: {
     id: 'tablet_3',
-    name: 'Third Basalt Tablet',
-    description: 'Sacred rites of ember-and-gold incubation required to awaken a Dragon Hatchling.',
+    get name() {
+      return t('sim.progression.fallbackTablet3.name');
+    },
+    get description() {
+      return t('sim.progression.fallbackTablet3.desc');
+    },
     decodeTicks: 640,
     unlocksFactId: 'draconic_incubation'
   }
@@ -213,10 +226,14 @@ export function trySparkNotionFromObservation(
     addLog(
       state,
       'discovery',
-      `Direct Observation! ${critter.name} noticed a pattern and sparked "${picked.def.name}"!`,
+      t('sim.progression.logObserved', { name: critter.name, notion: picked.def.name }),
       {
-        title: `Notion Sparked: ${picked.def.name}`,
-        detail: `${picked.def.description} (Source: Direct Observation • Domain: ${picked.def.primaryDomain ?? 'arcane'} • Ponder time: ${picked.def.ponderTicks}t)`,
+        title: t('sim.progression.observedTitle', { notion: picked.def.name }),
+        detail: t('sim.progression.observedDetail', {
+          desc: picked.def.description,
+          domain: picked.def.primaryDomain ?? 'arcane',
+          ticks: picked.def.ponderTicks
+        }),
         focusEntity: { type: 'critter', id: critter.id, label: critter.name },
         openModal: 'mind'
       }
@@ -279,10 +296,13 @@ export function stepCritterReflection(state: GameState, critter: Critter): boole
     addLog(
       state,
       'discovery',
-      `Quiet Reflection! Reflecting on recent memories, ${critter.name} crystallized "${picked.def.name}"!`,
+      t('sim.progression.logReflected', { name: critter.name, notion: picked.def.name }),
       {
-        title: `Notion Reflected: ${picked.def.name}`,
-        detail: `Memory: ${unreflected.summary}\n${picked.def.description}`,
+        title: t('sim.progression.reflectedTitle', { notion: picked.def.name }),
+        detail: t('sim.progression.reflectedDetail', {
+          memory: unreflected.summary,
+          desc: picked.def.description
+        }),
         focusEntity: { type: 'critter', id: critter.id, label: critter.name },
         openModal: 'mind'
       }
@@ -368,10 +388,10 @@ export function trySparkImaginedNotion(
       addLog(
         state,
         'discovery',
-        `Wild Imagination! ${critter.name} dreamed up a bold hunch: "${flawedPick.name}"!`,
+        t('sim.progression.logWildHunch', { name: critter.name, notion: flawedPick.name }),
         {
-          title: `Imagined Hunch: ${flawedPick.name}`,
-          detail: `${flawedPick.description} (Ponder in the Shaman's Workshop to test this hunch.)`,
+          title: t('sim.progression.wildHunchTitle', { notion: flawedPick.name }),
+          detail: t('sim.progression.wildHunchDetail', { desc: flawedPick.description }),
           focusEntity: { type: 'critter', id: critter.id, label: critter.name },
           openModal: 'mind'
         }
@@ -383,10 +403,14 @@ export function trySparkImaginedNotion(
       addLog(
         state,
         'discovery',
-        `Inspired Imagination! ${critter.name} envisioned a new Notion: "${validPick.name}"!`,
+        t('sim.progression.logImagined', { name: critter.name, notion: validPick.name }),
         {
-          title: `Notion Imagined: ${validPick.name}`,
-          detail: `${validPick.description} (Domain: ${validPick.primaryDomain ?? 'crafting'} • Ponder time: ${validPick.ponderTicks}t)`,
+          title: t('sim.progression.imaginedTitle', { notion: validPick.name }),
+          detail: t('sim.progression.imaginedDetail', {
+            desc: validPick.description,
+            domain: validPick.primaryDomain ?? 'crafting',
+            ticks: validPick.ponderTicks
+          }),
           focusEntity: { type: 'critter', id: critter.id, label: critter.name },
           openModal: 'mind'
         }
@@ -410,7 +434,7 @@ export function promoteNotionToIdea(
 ): { ok: true; ideaId: string } | { ok: false; error: string } {
   const shaman = state.critters[shamanId];
   if (!shaman || shaman.needs.health <= 0 || shaman.role !== 'shaman') {
-    return { ok: false, error: 'Only a living Shaman can ponder a Notion.' };
+    return { ok: false, error: t('sim.progression.errorOnlyShaman') };
   }
   if (!Array.isArray(shaman.notions)) {
     shaman.notions = [];
@@ -426,25 +450,25 @@ export function promoteNotionToIdea(
       ([id, idea]) => id === notionId || idea.defId === notionId
     );
     if (existingIdea) {
-      return { ok: false, error: 'That Notion is already being pondered in the Workshop.' };
+      return { ok: false, error: t('sim.progression.errorAlreadyPondering') };
     }
-    return { ok: false, error: `Sparked Notion not found in ${shaman.name}'s mind.` };
+    return { ok: false, error: t('sim.progression.errorNotionNotFound', { name: shaman.name }) };
   }
 
   const notion = shaman.notions[idx];
   const def = NOTION_CATALOG[notion.defId];
   if (!def) {
-    return { ok: false, error: `Unknown Notion definition '${notion.defId}'.` };
+    return { ok: false, error: t('sim.progression.errorUnknownNotionDef', { defId: notion.defId }) };
   }
 
   if (!def.isFlawed && def.unlocksFactId && state.progression.facts.includes(def.unlocksFactId)) {
     shaman.notions.splice(idx, 1);
-    return { ok: false, error: `${def.name} is already a known Tribe Fact.` };
+    return { ok: false, error: t('sim.progression.errorAlreadyFact', { name: def.name }) };
   }
 
   if (def.isFlawed && (state.progression.siftedNotionIds ?? []).includes(def.id)) {
     shaman.notions.splice(idx, 1);
-    return { ok: false, error: `${def.name} has already been tested and sifted out.` };
+    return { ok: false, error: t('sim.progression.errorAlreadySifted', { name: def.name }) };
   }
 
   const alreadyQueued = Object.values(state.progression.activeIdeas).some((idea) => {
@@ -457,7 +481,7 @@ export function promoteNotionToIdea(
   });
   if (alreadyQueued) {
     shaman.notions.splice(idx, 1);
-    return { ok: false, error: `${def.name} is already queued as an Active Idea.` };
+    return { ok: false, error: t('sim.progression.errorAlreadyQueuedIdea', { name: def.name }) };
   }
 
   const ideaId = nextId(state, 'idea');
@@ -473,7 +497,7 @@ export function promoteNotionToIdea(
   addLog(
     state,
     'info',
-    `${shaman.name} queued "${def.name}" as an Active Idea—assign ${shaman.name} to a Shaman's Workshop to ponder it!`
+    t('sim.progression.logQueuedIdea', { shaman: shaman.name, notion: def.name })
   );
   return { ok: true, ideaId };
 }
@@ -489,7 +513,7 @@ export function dismissShamanNotion(
 ): { ok: true; defId: string } | { ok: false; error: string } {
   const shaman = state.critters[shamanId];
   if (!shaman || shaman.needs.health <= 0 || shaman.role !== 'shaman') {
-    return { ok: false, error: 'Shaman unavailable.' };
+    return { ok: false, error: t('sim.progression.errorShamanUnavailable') };
   }
   if (!Array.isArray(shaman.notions)) {
     shaman.notions = [];
@@ -500,7 +524,7 @@ export function dismissShamanNotion(
     idx = shaman.notions.findIndex((n) => n.defId === notionId);
   }
   if (idx < 0) {
-    return { ok: false, error: `Notion not found in ${shaman.name}'s mind.` };
+    return { ok: false, error: t('sim.progression.errorDismissNotFound', { name: shaman.name }) };
   }
 
   const [removed] = shaman.notions.splice(idx, 1);
@@ -508,10 +532,16 @@ export function dismissShamanNotion(
   addLog(
     state,
     'info',
-    `${shaman.name} dismissed the notion "${def?.name ?? removed.defId}".`,
+    t('sim.progression.logDismissed', {
+      shaman: shaman.name,
+      notion: def?.name ?? removed.defId
+    }),
     {
-      title: `Notion Dismissed: ${def?.name ?? removed.defId}`,
-      detail: `${shaman.name} set aside "${def?.name ?? removed.defId}", freeing a contemplation slot.`,
+      title: t('sim.progression.dismissedTitle', { notion: def?.name ?? removed.defId }),
+      detail: t('sim.progression.dismissedDetail', {
+        shaman: shaman.name,
+        notion: def?.name ?? removed.defId
+      }),
       focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
       openModal: 'mind'
     }
@@ -530,23 +560,23 @@ export function startTabletDecoding(
   const tabletDef = getTabletDef(tabletId);
 
   if (!tabletState || !tabletDef) {
-    return { ok: false, error: 'Unknown Draconic Tablet.' };
+    return { ok: false, error: t('sim.progression.errorUnknownTablet') };
   }
   if (!tabletState.found) {
-    return { ok: false, error: `${tabletDef.name} has not been found yet.` };
+    return { ok: false, error: t('sim.progression.errorTabletNotFound', { name: tabletDef.name }) };
   }
   if (
     tabletState.decodedProgress >= 100 ||
     state.progression.facts.includes(tabletDef.unlocksFactId)
   ) {
-    return { ok: false, error: `${tabletDef.name} has already been decoded.` };
+    return { ok: false, error: t('sim.progression.errorTabletDecoded', { name: tabletDef.name }) };
   }
 
   state.progression.activeTabletId = tabletId;
   addLog(
     state,
     'info',
-    `Set ${tabletDef.name} for translation in the Shaman's Workshop.`
+    t('sim.progression.logTabletSet', { name: tabletDef.name })
   );
   return { ok: true };
 }
@@ -659,12 +689,18 @@ export function advanceWorkshopWork(
         addLog(
           state,
           'discovery',
-          `Workshop Sifting! ${shaman.name} tested "${notionDef.name}" and disproved the misconception: ${
-            notionDef.flawedRefutation ?? 'It proved unworkable, sharpening the tribe\'s wisdom.'
-          } (+${targetDomain} insight)`,
+          t('sim.progression.logSifting', {
+            shaman: shaman.name,
+            notion: notionDef.name,
+            refutation: notionDef.flawedRefutation ?? t('sim.progression.siftingDefaultRefutation'),
+            domain: targetDomain
+          }),
           {
-            title: `Misconception Sifted: ${notionDef.name}`,
-            detail: `Original hunch: ${notionDef.description}\nRefutation: ${notionDef.flawedRefutation ?? 'Disproved through Workshop testing.'}`,
+            title: t('sim.progression.siftingTitle', { notion: notionDef.name }),
+            detail: t('sim.progression.siftingDetail', {
+              desc: notionDef.description,
+              refutation: notionDef.flawedRefutation ?? t('sim.progression.siftingDetailFallback')
+            }),
             focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
             openModal: 'mind'
           }
@@ -681,10 +717,17 @@ export function advanceWorkshopWork(
         addLog(
           state,
           'discovery',
-          `Workshop Epiphany! ${shaman.name} pondered "${notionDef?.name ?? idea.defId}" into a permanent Fact: ${factDef?.name ?? factId}!`,
+          t('sim.progression.logEpiphany', {
+            shaman: shaman.name,
+            notion: notionDef?.name ?? idea.defId,
+            fact: factDef?.name ?? factId
+          }),
           {
-            title: `Fact Unlocked: ${factDef?.name ?? factId}`,
-            detail: factDef?.description ?? notionDef?.description ?? 'Permanent tribal knowledge unlocked.',
+            title: t('sim.progression.epiphanyTitle', { fact: factDef?.name ?? factId }),
+            detail:
+              factDef?.description ??
+              notionDef?.description ??
+              t('sim.progression.epiphanyDefaultDetail'),
             focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
             openModal: 'mind'
           }
@@ -725,14 +768,21 @@ export function advanceWorkshopWork(
     const factName =
       (tabletDef && FACT_CATALOG[tabletDef.unlocksFactId]?.name) ??
       tabletDef?.unlocksFactId ??
-      'Draconic Lore';
+      t('panels.mind.tabletFallbackLore');
     addLog(
       state,
       'discovery',
-      `Draconic Tablet Decoded! ${shaman.name} translated ${tabletDef?.name ?? tabletId} and unlocked ${factName}!`,
+      t('sim.progression.logTabletDecoded', {
+        shaman: shaman.name,
+        tablet: tabletDef?.name ?? tabletId,
+        fact: factName
+      }),
       {
-        title: `Tablet Decoded: ${tabletDef?.name ?? tabletId}`,
-        detail: `${tabletDef?.description ?? ''}\nUnlocked Fact: ${factName}`,
+        title: t('sim.progression.tabletDecodedTitle', { tablet: tabletDef?.name ?? tabletId }),
+        detail: t('sim.progression.tabletDecodedDetail', {
+          desc: tabletDef?.description ?? '',
+          fact: factName
+        }),
         focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
         openModal: 'mind'
       }
@@ -951,7 +1001,7 @@ export function stepNotionSparking(state: GameState): void {
           addLog(
             state,
             'discovery',
-            `Wild Imagination! ${thinker.name} dreamed up a bold hunch: "${chosenFlawed.name}"!`
+            t('sim.progression.logWildHunch', { name: thinker.name, notion: chosenFlawed.name })
           );
           return;
         }
@@ -964,10 +1014,14 @@ export function stepNotionSparking(state: GameState): void {
     addLog(
       state,
       'discovery',
-      `${thinker.name} sparked a new Notion: "${picked.def.name}"!`,
+      t('sim.progression.logSparked', { name: thinker.name, notion: picked.def.name }),
       {
-        title: `Notion Sparked: ${picked.def.name}`,
-        detail: `${picked.def.description} (Domain: ${picked.def.primaryDomain ?? 'crafting'} • Ponder time: ${picked.def.ponderTicks}t)`,
+        title: t('sim.progression.observedTitle', { notion: picked.def.name }),
+        detail: t('sim.progression.imaginedDetail', {
+          desc: picked.def.description,
+          domain: picked.def.primaryDomain ?? 'crafting',
+          ticks: picked.def.ponderTicks
+        }),
         focusEntity: { type: 'critter', id: thinker.id, label: thinker.name },
         openModal: 'mind'
       }

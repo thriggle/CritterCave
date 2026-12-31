@@ -4,9 +4,12 @@ import {
   BASELINE_SURVIVAL_GRUBS,
   DEFAULT_INTRO_QUICKSTART_POINTS,
   EMERGENCY_ESCAPE_SINGE_DAMAGE,
-  GRUB_SPORES_BONUS_GRUBS
+  GRUB_SPORES_BONUS_GRUBS,
+  STARVATION_OOSORPTION_HUNGER_RESTORE
 } from '../src/data/constants';
 import { getIntroLootPointCost, INTRO_LOOT_CATALOG } from '../src/data/introMap';
+import { getItemDef } from '../src/data/items';
+import { t } from '../src/data/strings';
 import { stepSimulationMany } from '../src/sim/engine';
 import { moveCritterToward } from '../src/sim/needs';
 import { getChamberSmokeWorkMultiplier, stepCaveEnvironment } from '../src/sim/environment';
@@ -48,7 +51,7 @@ import {
   unequipSlotOnCritter
 } from '../src/sim/logistics';
 import { dispatchSurfaceForage, resolveMissionChoice } from '../src/sim/missions';
-import { NOTION_CATALOG } from '../src/data/progression';
+import { FACT_CATALOG, NOTION_CATALOG } from '../src/data/progression';
 import {
   computeFlawedImaginationChance,
   dismissShamanNotion,
@@ -207,8 +210,7 @@ describe('Burning Village Intro & Generational Lineage Escape', () => {
     ]);
     expect(overTablet.ok).toBe(false);
     if (!overTablet.ok) {
-      expect(overTablet.error).toContain('7 points');
-      expect(overTablet.error).toContain('limit is 6');
+      expect(overTablet.error).toBe(t('sim.intro.errorPointsLimit', { points: 7, limit: 6 }));
     }
 
     // 4 standard items (incl. 0-slot trapped_critter) = 8 pts (rejected)
@@ -220,7 +222,7 @@ describe('Burning Village Intro & Generational Lineage Escape', () => {
     ]);
     expect(overFour.ok).toBe(false);
     if (!overFour.ok) {
-      expect(overFour.error).toContain('8 points');
+      expect(overFour.error).toBe(t('sim.intro.errorPointsLimit', { points: 8, limit: 6 }));
     }
   });
 });
@@ -340,10 +342,19 @@ describe('Cave Mode Digging, Physical Hauling, Food Loop, Foraging, & Starvation
       c.needs.health = 15;
     }
 
+    const critterNames = Object.values(state.critters).map((c) => c.name);
     stepSimulationMany(state, 350);
     expect(state.phase).toBe('gameover');
     expect(Object.keys(state.critters).length).toBe(0);
-    expect(state.eventLog.some((e) => e.text.includes('starving') || e.text.includes('starvation'))).toBe(true);
+    expect(
+      state.eventLog.some((e) =>
+        critterNames.some(
+          (name) =>
+            e.text === t('sim.needs.logStarving', { name }) ||
+            e.text === t('sim.needs.logStarvedDead', { name })
+        )
+      )
+    ).toBe(true);
 
     state = startFallenCaveEscapeIntro(state);
     expect(state.phase).toBe('intro');
@@ -594,7 +605,18 @@ describe('Phase 1.5 Data Model Alignment: Gear, Derived Stealth, Healing, Filter
 
     expect(state.progression.facts).toContain('grub_farm');
     expect(Object.keys(state.progression.activeIdeas).length).toBe(0);
-    expect(state.eventLog.some((e) => e.tone === 'discovery' && e.text.includes('Epiphany'))).toBe(true);
+    expect(
+      state.eventLog.some(
+        (e) =>
+          e.tone === 'discovery' &&
+          e.text ===
+            t('sim.progression.logEpiphany', {
+              shaman: shaman.name,
+              notion: NOTION_CATALOG.grub_farm.name,
+              fact: FACT_CATALOG.grub_farm.name
+            })
+      )
+    ).toBe(true);
   });
 
   it('decodes a found Draconic Tablet when no Ideas remain', () => {
@@ -809,7 +831,20 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
     expect(state.progression.facts).toEqual(factsBefore);
     expect(state.progression.siftedNotionIds).toContain('flawed_hollow_pillars');
     expect(shaman.domainExperience.earth).toBeGreaterThan(earthXpBefore);
-    expect(state.eventLog.some((e) => e.text.includes('Workshop Sifting'))).toBe(true);
+    expect(
+      state.eventLog.some(
+        (e) =>
+          e.text ===
+          t('sim.progression.logSifting', {
+            shaman: shaman.name,
+            notion: NOTION_CATALOG.flawed_hollow_pillars.name,
+            refutation:
+              NOTION_CATALOG.flawed_hollow_pillars.flawedRefutation ??
+              t('sim.progression.siftingDefaultRefutation'),
+            domain: 'earth'
+          })
+      )
+    ).toBe(true);
     // Sifted misconception cannot be sparked again
     expect(sparkNotionIfMissing(state, 'flawed_hollow_pillars', shaman.id)).toBe(false);
   });
@@ -989,7 +1024,16 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     stepSimulationMany(state, 2);
     expect(female.fertilized).toBe(false);
     expect(female.needs.hunger).toBeGreaterThan(30);
-    expect(state.eventLog.some((e) => e.text.includes('Resorption'))).toBe(true);
+    expect(
+      state.eventLog.some(
+        (e) =>
+          e.text ===
+          t('sim.breeding.logResorbed', {
+            name: female.name,
+            restore: STARVATION_OOSORPTION_HUNGER_RESTORE
+          })
+      )
+    ).toBe(true);
 
     // Once no longer fertilized, her 99.9% cycle immediately completes its shift to male!
     stepSimulationMany(state, 20);
@@ -1137,7 +1181,16 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     worker.apprenticeshipProgress = 96;
     stepSimulationMany(state, 140);
     expect(worker.role).toBe('shaman');
-    expect(state.eventLog.some((e) => e.text.includes('Shaman Ascension'))).toBe(true);
+    expect(
+      state.eventLog.some(
+        (e) =>
+          e.text ===
+          t('sim.breeding.logAscension', {
+            name: worker.name,
+            reason: t('sim.breeding.ascendApprenticeship')
+          })
+      )
+    ).toBe(true);
 
     // Emergency 0-Shaman Self-Awakening safety net
     const emergStart = startQuickStartDay1(createTitleGameState(9506), ['trapped_critter']);
@@ -1435,7 +1488,15 @@ describe('Returning Forager Cargo Preservation & Unbuildable Site Release', () =
     const secondBuild = queueSlotComponentBuild(state, chB.id, 0, 'grub_farm');
     expect(secondBuild.ok).toBe(false);
     if (!secondBuild.ok) {
-      expect(secondBuild.error).toContain('committed to queued builds/crafts');
+      expect(secondBuild.error).toBe(
+        t('sim.logistics.errorNeedMatReservedFull', {
+          req: 2,
+          item: getItemDef('wood')!.name,
+          have: 1,
+          total: 3,
+          reserved: 2
+        })
+      );
     }
     expect(chB.slots[0].buildingComponent).toBeNull();
 
@@ -1621,7 +1682,18 @@ describe('Per-Critter Notion Inventories & Workshop Transfer System', () => {
       true
     );
     expect(submitter.assignment.mode).toBe('idle');
-    expect(state.eventLog.some((e) => e.text.includes('conveyed'))).toBe(true);
+    expect(
+      state.eventLog.some(
+        (e) =>
+          e.text ===
+          t('sim.needs.logConveyed', {
+            submitter: submitter.name,
+            notion: NOTION_CATALOG.grub_farm.name,
+            shaman: shaman.name,
+            chamber: ws.name
+          })
+      )
+    ).toBe(true);
   });
 
   it('suspends a submitter transfer on sleep/eat so another critter can take the slot, then re-claims afterward', () => {
@@ -1807,10 +1879,20 @@ describe('Per-Critter Notion Inventories & Workshop Transfer System', () => {
     expect(getShamanContemplationCandidates(state, 3)?.candidates.length).toBe(3);
 
     const targetId = shaman.notions[0].id;
+    const targetNotionName = NOTION_CATALOG[shaman.notions[0].defId].name;
     const dismissed = dismissShamanNotion(state, shaman.id, targetId);
     expect(dismissed.ok).toBe(true);
     expect(shaman.notions.length).toBe(2);
-    expect(state.eventLog.some((e) => e.text.includes('dismissed'))).toBe(true);
+    expect(
+      state.eventLog.some(
+        (e) =>
+          e.text ===
+          t('sim.progression.logDismissed', {
+            shaman: shaman.name,
+            notion: targetNotionName
+          })
+      )
+    ).toBe(true);
 
     const conveyJobs = buildCaveJobBoard(state, cave).filter((j) => j.kind === 'convey_notion');
     expect(conveyJobs.length).toBe(1);

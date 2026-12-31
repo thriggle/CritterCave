@@ -1,4 +1,5 @@
 import { AUTOSAVE_STORAGE_KEY, DEFAULT_MAX_NOTIONS, SAVE_VERSION } from '../data/constants';
+import { t } from '../data/strings';
 import { AppPhase, GameState, SaveFile } from '../types/state';
 
 export type SaveValidationResult =
@@ -30,51 +31,54 @@ export function serializeSave(state: GameState, nowIso?: string): string {
 
 export function validateSaveObject(raw: unknown): SaveValidationResult {
   if (!isPlainObject(raw)) {
-    return { ok: false, error: 'Save data must be a JSON object.' };
+    return { ok: false, error: t('save.error.notObject') };
   }
 
   if (!isFiniteNumber(raw.saveVersion)) {
-    return { ok: false, error: 'Missing or invalid saveVersion.' };
+    return { ok: false, error: t('save.error.missingVersion') };
   }
 
   if (raw.saveVersion !== SAVE_VERSION) {
     return {
       ok: false,
-      error: `Unsupported saveVersion ${raw.saveVersion} (expected ${SAVE_VERSION}).`
+      error: t('save.error.unsupportedVersion', {
+        version: raw.saveVersion,
+        expected: SAVE_VERSION
+      })
     };
   }
 
   if (typeof raw.savedAt !== 'string' || raw.savedAt.length === 0) {
-    return { ok: false, error: 'Missing or invalid savedAt timestamp.' };
+    return { ok: false, error: t('save.error.missingSavedAt') };
   }
 
   const state = raw.state;
   if (!isPlainObject(state)) {
-    return { ok: false, error: 'Save file is missing state object.' };
+    return { ok: false, error: t('save.error.missingState') };
   }
 
   if (typeof state.phase !== 'string' || !VALID_PHASES.includes(state.phase as AppPhase)) {
-    return { ok: false, error: `Invalid game phase: ${String(state.phase)}` };
+    return { ok: false, error: t('save.error.invalidPhase', { phase: String(state.phase) }) };
   }
 
   if (!isFiniteNumber(state.tick) || state.tick < 0) {
-    return { ok: false, error: 'Invalid state.tick.' };
+    return { ok: false, error: t('save.error.invalidTick') };
   }
 
   if (!isFiniteNumber(state.day) || state.day < 1) {
-    return { ok: false, error: 'Invalid state.day.' };
+    return { ok: false, error: t('save.error.invalidDay') };
   }
 
   if (state.speed !== 0 && state.speed !== 1 && state.speed !== 2) {
-    return { ok: false, error: 'Invalid state.speed (expected 0, 1, or 2).' };
+    return { ok: false, error: t('save.error.invalidSpeed') };
   }
 
   if (state.activeView !== 'cave' && state.activeView !== 'world') {
-    return { ok: false, error: 'Invalid state.activeView.' };
+    return { ok: false, error: t('save.error.invalidActiveView') };
   }
 
   if (typeof state.activeCaveId !== 'string') {
-    return { ok: false, error: 'Invalid state.activeCaveId.' };
+    return { ok: false, error: t('save.error.invalidActiveCaveId') };
   }
 
   if (
@@ -86,27 +90,27 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     !isPlainObject(state.world) ||
     !isPlainObject(state.lineage)
   ) {
-    return { ok: false, error: 'Corrupted or missing core GameState entity maps.' };
+    return { ok: false, error: t('save.error.missingEntityMaps') };
   }
 
   if (state.raids !== undefined && !isPlainObject(state.raids)) {
-    return { ok: false, error: 'Corrupted state.raids entity map.' };
+    return { ok: false, error: t('save.error.corruptedRaids') };
   }
 
   if (!Array.isArray(state.pendingEvents) || !Array.isArray(state.eventLog)) {
-    return { ok: false, error: 'Invalid pendingEvents or eventLog arrays.' };
+    return { ok: false, error: t('save.error.invalidEventArrays') };
   }
 
   if (state.phase === 'playing' && !isPlainObject(state.caves[state.activeCaveId])) {
     return {
       ok: false,
-      error: `Active cave '${state.activeCaveId}' does not exist in state.caves.`
+      error: t('save.error.missingActiveCave', { caveId: state.activeCaveId })
     };
   }
 
   for (const [caveId, cave] of Object.entries(state.caves)) {
     if (!isPlainObject(cave)) {
-      return { ok: false, error: `Cave '${caveId}' is malformed.` };
+      return { ok: false, error: t('save.error.malformedCave', { caveId }) };
     }
     if (
       !isPlainObject(cave.chambers) ||
@@ -114,7 +118,7 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
       !isPlainObject(cave.pockets) ||
       !isPlainObject(cave.stockpiles)
     ) {
-      return { ok: false, error: `Cave '${caveId}' is missing chambers, connections, or stockpiles.` };
+      return { ok: false, error: t('save.error.missingCaveMaps', { caveId }) };
     }
     for (const [chamberId, chamber] of Object.entries(cave.chambers)) {
       if (
@@ -124,12 +128,12 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
         !isFiniteNumber(chamber.pos.y) ||
         !Array.isArray(chamber.slots)
       ) {
-        return { ok: false, error: `Chamber '${chamberId}' is malformed.` };
+        return { ok: false, error: t('save.error.malformedChamber', { chamberId }) };
       }
     }
     if (cave.notionTransfers !== undefined) {
       if (!Array.isArray(cave.notionTransfers)) {
-        return { ok: false, error: `Cave '${caveId}' has malformed notionTransfers.` };
+        return { ok: false, error: t('save.error.malformedNotionTransfers', { caveId }) };
       }
       for (const transfer of cave.notionTransfers) {
         if (
@@ -143,7 +147,7 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
           typeof transfer.defId !== 'string' ||
           !isFiniteNumber(transfer.progressTicks)
         ) {
-          return { ok: false, error: `Cave '${caveId}' contains a malformed notionTransfer.` };
+          return { ok: false, error: t('save.error.malformedNotionTransfer', { caveId }) };
         }
       }
     }
@@ -164,11 +168,11 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
       !isPlainObject(critter.location) ||
       !isPlainObject(critter.assignment)
     ) {
-      return { ok: false, error: `Critter '${critterId}' is malformed.` };
+      return { ok: false, error: t('save.error.malformedCritter', { critterId }) };
     }
     if (critter.notions !== undefined) {
       if (!Array.isArray(critter.notions)) {
-        return { ok: false, error: `Critter '${critterId}' has malformed notions.` };
+        return { ok: false, error: t('save.error.malformedCritterNotions', { critterId }) };
       }
       for (const notion of critter.notions) {
         if (
@@ -177,15 +181,15 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
           typeof notion.defId !== 'string' ||
           !isFiniteNumber(notion.discoveredTick)
         ) {
-          return { ok: false, error: `Critter '${critterId}' contains a malformed notion.` };
+          return { ok: false, error: t('save.error.malformedCritterNotion', { critterId }) };
         }
       }
     }
     if (critter.maxNotions !== undefined && (!isFiniteNumber(critter.maxNotions) || critter.maxNotions < 1)) {
-      return { ok: false, error: `Critter '${critterId}' has invalid maxNotions.` };
+      return { ok: false, error: t('save.error.invalidMaxNotions', { critterId }) };
     }
     if (critter.birthTick !== undefined && (!isFiniteNumber(critter.birthTick) || critter.birthTick < 0)) {
-      return { ok: false, error: `Critter '${critterId}' has invalid birthTick.` };
+      return { ok: false, error: t('save.error.invalidBirthTick', { critterId }) };
     }
   }
 
@@ -223,8 +227,8 @@ export function importSave(jsonText: string): SaveValidationResult {
   try {
     parsed = JSON.parse(jsonText);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Invalid JSON syntax';
-    return { ok: false, error: `Failed to parse JSON: ${msg}` };
+    const msg = err instanceof Error ? err.message : t('save.error.invalidJsonSyntax');
+    return { ok: false, error: t('save.error.parseFailed', { msg }) };
   }
   return validateSaveObject(parsed);
 }
@@ -261,11 +265,11 @@ export function saveAutosave(state: GameState, storage?: Storage): string | null
 export function loadAutosave(storage?: Storage): SaveValidationResult {
   const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   if (!store) {
-    return { ok: false, error: 'Local storage is unavailable.' };
+    return { ok: false, error: t('save.error.storageUnavailable') };
   }
   const raw = store.getItem(AUTOSAVE_STORAGE_KEY);
   if (!raw) {
-    return { ok: false, error: 'No autosave found.' };
+    return { ok: false, error: t('save.error.noAutosave') };
   }
   return importSave(raw);
 }

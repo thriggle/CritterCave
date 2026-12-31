@@ -15,6 +15,7 @@ import {
   STARVATION_OOSORPTION_HUNGER_THRESHOLD,
   TICKS_PER_DAY
 } from '../data/constants';
+import { t } from '../data/strings';
 import {
   Cave,
   Critter,
@@ -199,14 +200,14 @@ export function fertilizeCritterPair(
     female,
     'social',
     'fertilized',
-    `Paired with ${male.name} and began carrying a fertilized egg.`
+    t('sim.breeding.witnessFertilized', { male: male.name })
   );
   trySparkNotionFromObservation(state, female, 'fertilized');
 
   addLog(
     state,
     'good',
-    `${female.name} (♀) and ${male.name} (♂) paired! ${female.name} is now carrying a fertilized egg.`
+    t('sim.breeding.logFertilized', { female: female.name, male: male.name })
   );
   return true;
 }
@@ -250,17 +251,21 @@ export function layFertilizedEggOnFloor(
     female,
     'nursing',
     'egg_laid',
-    `Laid a clutch egg on the floor of ${targetChamber.name}.`
+    t('sim.breeding.witnessEggLaid', { chamber: targetChamber.name })
   );
   trySparkNotionFromObservation(state, female, 'egg_laid');
 
   addLog(
     state,
     'discovery',
-    `Egg Laid! ${female.name} laid a fertilized egg on the floor of ${targetChamber.name} — haul it to an Egg Nest to incubate!`,
+    t('sim.breeding.logEggLaid', { female: female.name, chamber: targetChamber.name }),
     {
-      title: `Clutch Egg Laid (${egg.id})`,
-      detail: `Parents: ${female.name} × ${donor.donorName}\nLaid on the floor of ${targetChamber.name}. Haul it to an Egg Nest before it cools over ~3 days.`,
+      title: t('sim.breeding.eggLaidTitle', { id: egg.id }),
+      detail: t('sim.breeding.eggLaidDetail', {
+        mother: female.name,
+        donor: donor.donorName,
+        chamber: targetChamber.name
+      }),
       focusEntity: { type: 'chamber', id: targetChamber.id, label: targetChamber.name }
     }
   );
@@ -281,20 +286,20 @@ export function promoteCritterToShaman(
 
   const reasonMsg =
     reason === 'apprenticeship'
-      ? `anointed with Totem Regalia after completing Workshop Apprenticeship`
+      ? t('sim.breeding.ascendApprenticeship')
       : reason === 'self_awakening'
-        ? `self-awakened to restore Shaman leadership to the warren`
+        ? t('sim.breeding.ascendSelfAwakening')
         : reason === 'prodigy'
-          ? `experienced a Savant Awakening`
-          : `elevated to Shaman`;
+          ? t('sim.breeding.ascendProdigy')
+          : t('sim.breeding.ascendGodmode');
 
   addLog(
     state,
     'discovery',
-    `Shaman Ascension! ${critter.name} was ${reasonMsg} (+1 Reflection, +8 Arcane)!`,
+    t('sim.breeding.logAscension', { name: critter.name, reason: reasonMsg }),
     {
-      title: `Shaman Ascended: ${critter.name}`,
-      detail: `${critter.name} permanently joined the Shamanic order (${reasonMsg}), gaining +1 Reflection and +8 Arcane expertise.`,
+      title: t('sim.breeding.ascensionTitle', { name: critter.name }),
+      detail: t('sim.breeding.ascensionDetail', { name: critter.name, reason: reasonMsg }),
       focusEntity: { type: 'critter', id: critter.id, label: critter.name }
     }
   );
@@ -316,7 +321,7 @@ export function resolveProdigyAwakeningChoice(
     addLog(
       state,
       'info',
-      `${critter.name} set aside shamanic visions for now, focusing their insight into daily craft.`
+      t('sim.breeding.logDeclineProdigy', { name: critter.name })
     );
   }
 }
@@ -327,16 +332,19 @@ export function toggleCaveBreeding(
   if (!state.progression.facts.includes('brood_discipline')) {
     return {
       ok: false,
-      error: 'Requires discovering Brood Discipline & Matchmaking first.'
+      error: t('sim.breeding.errorBroodRequired')
     };
   }
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   cave.breedingEnabled = !cave.breedingEnabled;
   addLog(
     state,
     'info',
-    `Colony breeding is now ${cave.breedingEnabled ? 'ENABLED' : 'PAUSED'} in ${cave.name}.`
+    t('sim.breeding.logCaveBreeding', {
+      state: cave.breedingEnabled ? t('inspector.overview.breedingStateOn') : t('inspector.overview.breedingStateOff'),
+      cave: cave.name
+    })
   );
   return { ok: true, enabled: cave.breedingEnabled };
 }
@@ -348,12 +356,12 @@ export function toggleCritterBreeding(
   if (!state.progression.facts.includes('brood_discipline')) {
     return {
       ok: false,
-      error: 'Requires discovering Brood Discipline & Matchmaking first.'
+      error: t('sim.breeding.errorBroodRequired')
     };
   }
   const critter = state.critters[critterId];
   if (!critter || critter.needs.health <= 0) {
-    return { ok: false, error: 'Critter unavailable.' };
+    return { ok: false, error: t('sim.common.critterUnavailable') };
   }
   critter.allowBreeding = !critter.allowBreeding;
   return { ok: true, allowBreeding: critter.allowBreeding };
@@ -365,12 +373,12 @@ export function toggleAllCrittersBreeding(
   if (!state.progression.facts.includes('brood_discipline')) {
     return {
       ok: false,
-      error: 'Requires discovering Brood Discipline & Matchmaking first.'
+      error: t('sim.breeding.errorBroodRequired')
     };
   }
   const critters = Object.values(state.critters).filter((c) => c.needs.health > 0);
   if (critters.length === 0) {
-    return { ok: false, error: 'No living critters available.' };
+    return { ok: false, error: t('sim.breeding.errorNoLivingCritters') };
   }
   const targetAllow = !critters.every((c) => c.allowBreeding);
   for (const critter of critters) {
@@ -405,7 +413,7 @@ export function stepBreedingAndSexCycles(state: GameState): void {
         addLog(
           state,
           'warning',
-          `With no Shaman left alive, ${sharpest.name} sparked "Who Speaks When Elder Sleeps?" — assign a worker to the Shaman's Workshop to self-awaken!`
+          t('sim.breeding.logZeroShaman', { name: sharpest.name })
         );
       }
     }
@@ -431,17 +439,25 @@ export function stepBreedingAndSexCycles(state: GameState): void {
             critter,
             'arcane',
             'sex_shifted',
-            `Completed a seasonal scale-phase shift from ${prevSex} to ${critter.sex}.`
+            t('sim.breeding.witnessSexShifted', { prev: prevSex, next: critter.sex })
           );
           trySparkNotionFromObservation(state, critter, 'sex_shifted');
 
           addLog(
             state,
             'info',
-            `Seasonal Scale-Shift: ${critter.name} transitioned from ${prevSex === 'male' ? '♂ male' : '♀ female'} to ${critter.sex === 'male' ? '♂ male' : '♀ female'}!`,
+            t('sim.breeding.logSexShifted', {
+              name: critter.name,
+              prev: prevSex === 'male' ? t('common.maleLower') : t('common.femaleLower'),
+              next: critter.sex === 'male' ? t('common.maleLower') : t('common.femaleLower')
+            }),
             {
-              title: `Scale-Phase Shift: ${critter.name}`,
-              detail: `${critter.name} (${critter.archetype}) completed their generational sequential hermaphroditism cycle and is now ${critter.sex === 'male' ? '♂ Male' : '♀ Female'}.`,
+              title: t('sim.breeding.sexShiftTitle', { name: critter.name }),
+              detail: t('sim.breeding.sexShiftDetail', {
+                name: critter.name,
+                arch: critter.archetype,
+                sex: critter.sex === 'male' ? t('common.maleLabel') : t('common.femaleLabel')
+              }),
               focusEntity: { type: 'critter', id: critter.id, label: critter.name }
             }
           );
@@ -466,14 +482,17 @@ export function stepBreedingAndSexCycles(state: GameState): void {
             critter,
             'nursing',
             'egg_resorbed',
-            'Reabsorbed an unlaid egg during severe hunger to survive.'
+            t('sim.breeding.witnessResorbed')
           );
           trySparkNotionFromObservation(state, critter, 'egg_resorbed');
 
           addLog(
             state,
             'warning',
-            `Famine Resorption: Starving ${critter.name} reabsorbed her unlaid egg to stave off starvation (+${STARVATION_OOSORPTION_HUNGER_RESTORE} Hunger).`
+            t('sim.breeding.logResorbed', {
+              name: critter.name,
+              restore: STARVATION_OOSORPTION_HUNGER_RESTORE
+            })
           );
           continue;
         }

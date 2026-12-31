@@ -1,5 +1,6 @@
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../data/constants';
 import { INTRO_LOOT_CATALOG } from '../data/introMap';
+import { t } from '../data/strings';
 import { distance2D, Point2D } from '../sim/graph';
 import { canMoveIntroNode, getIntroAvatarWorldPosition } from '../sim/intro';
 import { createEmptyInventory } from '../sim/resources';
@@ -174,7 +175,11 @@ export function renderIntroScene(
       isFallenCave,
       lootLabel:
         node.loot && !node.lootClaimed
-          ? `${INTRO_LOOT_CATALOG[node.loot].shortLabel} (${INTRO_LOOT_CATALOG[node.loot].slotCost}S / ${INTRO_LOOT_CATALOG[node.loot].actionCost}T)`
+          ? t('render.intro.lootBadge', {
+              label: INTRO_LOOT_CATALOG[node.loot].shortLabel,
+              slots: INTRO_LOOT_CATALOG[node.loot].slotCost,
+              turns: INTRO_LOOT_CATALOG[node.loot].actionCost
+            })
           : null,
       timeSec
     });
@@ -360,7 +365,7 @@ function drawIntroNode(
   if (opts.isFrontier && !opts.isBurned) {
     ctx.font = '700 10.5px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = '#ff9457';
-    ctx.fillText('IGNITES NEXT!', x, y + radius + 32);
+    ctx.fillText(t('render.intro.ignitesNext'), x, y + radius + 32);
   }
 
   ctx.restore();

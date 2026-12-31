@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { SAVE_VERSION } from '../src/data/constants';
+import { t } from '../src/data/strings';
 import {
   exportSave,
   hasAutosave,
@@ -88,7 +89,9 @@ describe('Save/Load Persistence & Schema Validation', () => {
     const wrongVer = importSave(JSON.stringify(raw));
     expect(wrongVer.ok).toBe(false);
     if (!wrongVer.ok) {
-      expect(wrongVer.error).toContain('Unsupported saveVersion');
+      expect(wrongVer.error).toContain(
+        t('save.error.unsupportedVersion', { version: raw.saveVersion, expected: SAVE_VERSION })
+      );
     }
 
     const badSpeed = JSON.parse(exportSave(title));

@@ -304,7 +304,7 @@ describe('Procedural Web Audio (headless safety, derivation & deltas)', () => {
       day: state.day,
       tone: 'discovery',
       text: 'Crack! An egg hatched.',
-      details: { title: 'Egg Hatched: Pip' }
+      details: { kind: 'hatch', title: 'Localized Hatch: Pip' }
     });
     const hatchEv = evaluateAudioDeltas(baseline, state);
     expect(hatchEv.events.hatch).toBe(true);

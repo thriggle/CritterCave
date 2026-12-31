@@ -1,9 +1,279 @@
 import { DEFAULT_INTRO_QUICKSTART_POINTS } from '../data/constants';
 import { getIntroLootPointCost, INTRO_LOOT_CATALOG } from '../data/introMap';
 import { FACT_CATALOG, NOTION_CATALOG } from '../data/progression';
+import { StringKey, t } from '../data/strings';
 import { hasAutosave } from '../persistence/saveLoad';
 import { getShamanContemplationCandidates } from '../sim/jobs';
-import { GameState, IntroLootId } from '../types/state';
+import { MissionChoiceOutcome } from '../sim/missions';
+import { CognitiveDomain, GameState, IntroLootId } from '../types/state';
+import { escapeHtml } from './escapeHtml';
+
+const DOMAIN_LABEL_KEYS: Record<CognitiveDomain, StringKey> = {
+  earth: 'domain.label.earth',
+  water: 'domain.label.water',
+  fire: 'domain.label.fire',
+  arcane: 'domain.label.arcane',
+  wrassling: 'domain.label.wrassling',
+  smacking: 'domain.label.smacking',
+  throwing: 'domain.label.throwing',
+  sneaking: 'domain.label.sneaking',
+  herbology: 'domain.label.herbology',
+  crafting: 'domain.label.crafting',
+  nursing: 'domain.label.nursing',
+  social: 'domain.label.social'
+};
+
+function renderMissionOutcomeHtml(outcome: MissionChoiceOutcome): string {
+  const isReturn = outcome.kind === 'return';
+  const cardVariant = isReturn
+    ? 'outcome-card-return'
+    : outcome.succeeded
+      ? 'outcome-card-success'
+      : 'outcome-card-fail';
+  const titleVariant = isReturn
+    ? 'outcome-title-return'
+    : outcome.succeeded
+      ? 'outcome-title-success'
+      : 'outcome-title-fail';
+  const statusBadge = isReturn
+    ? `<span class="badge">${escapeHtml(t('modal.missionOutcome.badgeReturned'))}</span>`
+    : outcome.succeeded
+      ? `<span class="badge badge-pos">${escapeHtml(t('modal.missionOutcome.badgeSuccess'))}</span>`
+      : `<span class="badge badge-neg">${escapeHtml(t('modal.missionOutcome.badgeFail'))}</span>`;
+  const endedBadge =
+    outcome.endedReason === 'full'
+      ? `<span class="badge badge-pos">${escapeHtml(t('modal.missionOutcome.badgeFull'))}</span>`
+      : outcome.endedReason === 'retreat'
+        ? `<span class="badge badge-danger">${escapeHtml(t('modal.missionOutcome.badgeRetreat'))}</span>`
+        : '';
+
+  const title = isReturn
+    ? t('modal.missionOutcome.titleReturned', {
+        icon: outcome.missionIcon,
+        label: outcome.missionLabel,
+        target: outcome.targetName
+      })
+    : t('modal.missionOutcome.titleAttempt', {
+        icon: outcome.missionIcon,
+        label: outcome.missionLabel,
+        title: outcome.challengeTitle ?? outcome.targetName
+      });
+
+  const rows: string[] = [];
+
+  if (isReturn) {
+    rows.push(`
+      <div class="outcome-row">
+        <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelHaulReturned'))}</span>
+        <div class="outcome-values">${escapeHtml(outcome.totalLootSummary)}</div>
+      </div>
+    `);
+  } else {
+    const lootValues =
+      outcome.gainedLootParts.length > 0
+        ? outcome.gainedLootParts
+            .map((part) => `<span class="badge badge-pos">${escapeHtml(part)}</span>`)
+            .join('')
+        : outcome.handsFull
+          ? `<span class="muted">${escapeHtml(t('sim.missions.handsFull'))}</span>`
+          : `<span class="muted">${escapeHtml(t('modal.missionOutcome.noLootGained'))}</span>`;
+    rows.push(`
+      <div class="outcome-row">
+        <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelLootGained'))}</span>
+        <div class="outcome-values">${lootValues}</div>
+      </div>
+    `);
+    if (outcome.endedReason !== null) {
+      rows.push(`
+        <div class="outcome-row">
+          <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelHaulReturned'))}</span>
+          <div class="outcome-values">${escapeHtml(outcome.totalLootSummary)}</div>
+        </div>
+      `);
+    }
+  }
+
+  rows.push(`
+    <div class="outcome-row">
+      <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelPackBulk'))}</span>
+      <div class="outcome-values">${escapeHtml(
+        t('modal.missionOutcome.bulkValue', { used: outcome.usedBulk, max: outcome.maxBulk })
+      )}</div>
+    </div>
+  `);
+
+  if (
+    outcome.domain !== undefined &&
+    outcome.difficulty !== undefined &&
+    outcome.successChancePct !== undefined
+  ) {
+    rows.push(`
+      <div class="outcome-row">
+        <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelCheck'))}</span>
+        <div class="outcome-values">${escapeHtml(
+          t('modal.missionOutcome.checkValue', {
+            domain: t(DOMAIN_LABEL_KEYS[outcome.domain]),
+            diff: outcome.difficulty,
+            chance: outcome.successChancePct
+          })
+        )}</div>
+      </div>
+    `);
+  }
+
+  if (outcome.damageTaken > 0) {
+    rows.push(`
+      <div class="outcome-row">
+        <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelTotalDamage'))}</span>
+        <div class="outcome-values">
+          <span class="badge badge-danger">${escapeHtml(
+            t('modal.missionOutcome.damageValue', { dmg: outcome.damageTaken })
+          )}</span>
+        </div>
+      </div>
+    `);
+  }
+
+  const hpBadges = outcome.squadHp
+    .map((member) => {
+      const label =
+        member.damage > 0
+          ? t('modal.missionOutcome.hpEntryDamaged', {
+              name: member.name,
+              hp: member.hp,
+              dmg: member.damage
+            })
+          : t('modal.missionOutcome.hpEntry', {
+              name: member.name,
+              hp: member.hp
+            });
+      return `<span class="badge ${member.damage > 0 ? 'badge-danger' : ''}">${escapeHtml(label)}</span>`;
+    })
+    .join('');
+  rows.push(`
+    <div class="outcome-row">
+      <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelSquadHp'))}</span>
+      <div class="outcome-values">${hpBadges}</div>
+    </div>
+  `);
+
+  if (outcome.discoveredNodeName) {
+    rows.push(`
+      <div class="outcome-row">
+        <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelDiscovered'))}</span>
+        <div class="outcome-values">
+          <span class="badge badge-pos">${escapeHtml(outcome.discoveredNodeName)}</span>
+        </div>
+      </div>
+    `);
+  }
+
+  const impacts: string[] = [];
+  if (outcome.hostilityDelta > 0) {
+    impacts.push(
+      `<span class="badge badge-neg">${escapeHtml(
+        t('modal.missionOutcome.impactHostility', { val: outcome.hostilityDelta })
+      )}</span>`
+    );
+  }
+  if (outcome.reputationDelta > 0) {
+    impacts.push(
+      `<span class="badge badge-pos">${escapeHtml(
+        t('modal.missionOutcome.impactReputation', { val: outcome.reputationDelta })
+      )}</span>`
+    );
+  }
+  if (outcome.visibilityDelta > 0) {
+    impacts.push(
+      `<span class="badge badge-neg">${escapeHtml(
+        t('modal.missionOutcome.impactVisibility', { val: outcome.visibilityDelta })
+      )}</span>`
+    );
+  }
+  if (outcome.caveNewlyRevealed) {
+    impacts.push(
+      `<span class="badge badge-danger">${escapeHtml(
+        t('modal.missionOutcome.impactRevealed')
+      )}</span>`
+    );
+  }
+  if (impacts.length > 0) {
+    rows.push(`
+      <div class="outcome-row">
+        <span class="outcome-label">${escapeHtml(t('modal.missionOutcome.labelConsequences'))}</span>
+        <div class="outcome-values">${impacts.join('')}</div>
+      </div>
+    `);
+  }
+
+  const endedNoteHtml =
+    outcome.endedReason === 'full'
+      ? `<div class="outcome-ended-note">${escapeHtml(
+          t('modal.missionOutcome.endedNoteFull', { names: outcome.squadNames })
+        )}</div>`
+      : outcome.endedReason === 'retreat'
+        ? `<div class="outcome-ended-note is-retreat">${escapeHtml(
+            t('modal.missionOutcome.endedNoteRetreat', {
+              leader: outcome.leaderName,
+              names: outcome.squadNames
+            })
+          )}</div>`
+        : '';
+
+  const notionHtml = outcome.sparkedNotion
+    ? `
+      <div class="section-card outcome-notion">
+        <div class="outcome-notion-title">${escapeHtml(
+          t('modal.missionOutcome.sparkedTitle', { name: outcome.sparkedNotion.name })
+        )}</div>
+        <div class="small-note">${escapeHtml(outcome.sparkedNotion.description)}</div>
+      </div>
+    `
+    : '';
+
+  const buttonsHtml =
+    outcome.endedReason === null
+      ? `
+        ${
+          outcome.canReturnNow
+            ? `<button
+                data-action="return-from-mission-outcome"
+                data-mission-id="${escapeHtml(outcome.missionId)}"
+                class="btn-teal"
+              >${escapeHtml(t('modal.missionOutcome.headHomeBtn'))}</button>`
+            : ''
+        }
+        <button data-action="continue-mission-outcome" class="btn-primary">${escapeHtml(
+          t('modal.missionOutcome.continueBtn')
+        )}</button>
+      `
+      : `
+        ${
+          outcome.sparkedNotion
+            ? `<button data-action="open-mind-from-outcome" class="btn-teal">${escapeHtml(
+                t('modal.missionOutcome.openMindBtn')
+              )}</button>`
+            : ''
+        }
+        <button data-action="continue-mission-outcome" class="btn-primary">${escapeHtml(
+          t('modal.missionOutcome.welcomeBackBtn')
+        )}</button>
+      `;
+
+  return `
+    <div class="dialog-card ${cardVariant}">
+      <div class="outcome-badges">${statusBadge}${endedBadge}</div>
+      <h2 class="dialog-title ${titleVariant}">${escapeHtml(title)}</h2>
+      <p class="dialog-lead">${escapeHtml(outcome.narrative)}</p>
+      <div class="section-card outcome-stats">${rows.join('')}</div>
+      ${endedNoteHtml}
+      ${notionHtml}
+      <div class="control-row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px;">
+        ${buttonsHtml}
+      </div>
+    </div>
+  `;
+}
 
 const ALL_LOOT_IDS: IntroLootId[] = [
   'grub_spores',
@@ -18,7 +288,8 @@ export function renderBackdropModalHtml(
   state: GameState,
   quickStartOpen: boolean,
   draftSelection: IntroLootId[],
-  contemplationOpen = false
+  contemplationOpen = false,
+  missionOutcome: MissionChoiceOutcome | null = null
 ): string | null {
   // 1. Title Screen & Quick Start Loadout Draft
   if (state.phase === 'title') {
@@ -39,7 +310,7 @@ export function renderBackdropModalHtml(
           >
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <strong style="color:#ffe29a;">${def.name}</strong>
-              <span class="badge" title="${def.actionCost}T + ${def.slotCost}S">${pointCost} pt${pointCost !== 1 ? 's' : ''}</span>
+              <span class="badge" title="${def.actionCost}T + ${def.slotCost}S">${t('modal.draft.pointCost', { count: pointCost, s: pointCost !== 1 ? 's' : '' })}</span>
             </div>
             <div class="small-note">${def.day1Impact}</div>
           </div>
@@ -48,24 +319,27 @@ export function renderBackdropModalHtml(
 
       return `
         <div class="dialog-card">
-          <h2 class="dialog-title">Quick Start — Draft Day 1 Loadout</h2>
+          <h2 class="dialog-title">${t('modal.draft.title')}</h2>
           <p class="dialog-lead">
-            Your Shaman always carries <strong>1 Sacred Critter Egg (0 pts)</strong>. Spend up to <strong>${DEFAULT_INTRO_QUICKSTART_POINTS} points</strong> on village salvage:
+            ${t('modal.draft.lead', {
+              egg: `<strong>${t('modal.draft.eggLabel')}</strong>`,
+              points: `<strong>${t('modal.draft.pointsLabel', { max: DEFAULT_INTRO_QUICKSTART_POINTS })}</strong>`
+            })}
           </p>
           <div>
             <span class="badge ${usedPoints > DEFAULT_INTRO_QUICKSTART_POINTS ? 'badge-danger' : 'badge-pos'}">
-              Selected Points: ${usedPoints} / ${DEFAULT_INTRO_QUICKSTART_POINTS}
+              ${t('modal.draft.selectedPoints', { used: usedPoints, max: DEFAULT_INTRO_QUICKSTART_POINTS })}
             </span>
           </div>
           <div class="draft-grid">${cards}</div>
           <div class="control-row" style="justify-content:flex-end;margin-top:6px;">
-            <button data-action="close-quickstart">Back</button>
+            <button data-action="close-quickstart">${t('common.back')}</button>
             <button
               data-action="confirm-quickstart"
               class="btn-primary"
               ${usedPoints > DEFAULT_INTRO_QUICKSTART_POINTS ? 'disabled' : ''}
             >
-              ⛰ Enter Sanctuary Hollow (Day 1)
+              ${t('modal.draft.confirm')}
             </button>
           </div>
         </div>
@@ -75,24 +349,24 @@ export function renderBackdropModalHtml(
     const autosaveAvailable = hasAutosave();
     return `
       <div class="dialog-card">
-        <h1 class="dialog-title">Critter Cave</h1>
+        <h1 class="dialog-title">${t('modal.title.heading')}</h1>
         <p class="dialog-lead">
-          Torches rise over the surface warren. Clutching your tribe's last egg, lead a scrappy band of kobold critters deep beneath Craghollow Peak—digging caverns, hauling harvests, sparking discoveries, and raising a dragon from the dark.
+          ${t('modal.title.lead')}
         </p>
         <div style="display:flex;flex-direction:column;gap:9px;margin-top:4px;">
           <button data-action="start-intro" class="btn-primary" style="padding:10px 14px;font-size:14px;">
-            🔥 Play Intro: The Burning Village
+            ${t('modal.title.playIntro')}
           </button>
           <button data-action="open-quickstart" class="btn-teal" style="padding:9px 14px;">
-            ⚡ Quick Start (Draft ${DEFAULT_INTRO_QUICKSTART_POINTS}-Point Loadout)
+            ${t('modal.title.quickStart', { points: DEFAULT_INTRO_QUICKSTART_POINTS })}
           </button>
           ${
             autosaveAvailable
-              ? `<button data-action="resume-autosave" style="padding:9px 14px;">💾 Resume Last Autosave</button>`
+              ? `<button data-action="resume-autosave" style="padding:9px 14px;">${t('modal.title.resumeAutosave')}</button>`
               : ''
           }
           <button data-action="import-save" style="padding:9px 14px;">
-            📂 Import Save File (.json)
+            ${t('modal.title.importSave')}
           </button>
         </div>
       </div>
@@ -104,25 +378,38 @@ export function renderBackdropModalHtml(
     const cave = state.caves[state.activeCaveId];
     return `
       <div class="dialog-card">
-        <h2 class="dialog-title" style="color:#ff8a7a;">The Cavern Falls Silent...</h2>
+        <h2 class="dialog-title" style="color:#ff8a7a;">${t('modal.gameover.title')}</h2>
         <p class="dialog-lead">
-          After <strong>${state.day} day(s)</strong> in <strong>${cave?.name ?? 'the mountain'}</strong> (Generation ${state.lineage.generation}), the last critter has fallen. Dust settles across your quiet tunnels.
+          ${t('modal.gameover.lead', {
+            days: `<strong>${t('modal.gameover.days', { day: state.day })}</strong>`,
+            cave: `<strong>${cave?.name ?? t('modal.gameover.fallbackCave')}</strong>`,
+            gen: state.lineage.generation
+          })}
         </p>
         <div class="section-card" style="border-color:rgba(240,190,99,0.5);">
-          <div style="font-weight:700;color:#ffe29a;">...or is it?</div>
+          <div style="font-weight:700;color:#ffe29a;">${t('modal.gameover.orIsIt')}</div>
           <div class="small-note">
-            Deep in the shadows of <strong>${cave?.name ?? 'your fallen warren'}</strong>, a lone newly-emerged Shaman uncovers one hidden egg as the roof begins to collapse! Escape through your own cave's tunnels, salvaging heirlooms from the rooms you built and carrying <strong>1 Ancestral Fact</strong> into Generation ${state.lineage.generation + 1}!
+            ${t('modal.gameover.orIsItBody', {
+              cave: `<strong>${cave?.name ?? t('modal.gameover.fallbackWarren')}</strong>`,
+              fact: `<strong>${t('modal.gameover.ancestralFactLabel')}</strong>`,
+              nextGen: state.lineage.generation + 1
+            })}
           </div>
           <button data-action="fallen-cave-escape" class="btn-primary" style="padding:9px 14px;margin-top:4px;">
-            🕯 "...or is it?" — Escape ${cave?.name ?? 'the Fallen Cave'}
+            ${t('modal.gameover.escapeBtn', { cave: cave?.name ?? t('modal.gameover.fallbackFallenCave') })}
           </button>
         </div>
         <div class="control-row" style="justify-content:flex-end;">
-          <button data-action="import-save">Import Save (.json)</button>
-          <button data-action="return-title">Return to Title Screen</button>
+          <button data-action="import-save">${t('modal.gameover.importSave')}</button>
+          <button data-action="return-title">${t('modal.gameover.returnTitle')}</button>
         </div>
       </div>
     `;
+  }
+
+  // 2b. Interactive Mission Encounter Outcome / Return Summary
+  if (missionOutcome) {
+    return renderMissionOutcomeHtml(missionOutcome);
   }
 
   // 3. Pausing Narrative / Interactive Shaman Foraging Event Modal
@@ -136,9 +423,9 @@ export function renderBackdropModalHtml(
           data-mission-id="${ev.missionId ?? ''}"
           data-choice-id="${ch.id}"
           class="${idx === 0 ? 'btn-primary' : 'btn-teal'}"
-          title="${ch.description}"
+          title="${escapeHtml(ch.description)}"
         >
-          ${ch.label}
+          ${escapeHtml(ch.label)}
         </button>
       `
       )
@@ -146,8 +433,8 @@ export function renderBackdropModalHtml(
 
     return `
       <div class="dialog-card">
-        <h2 class="dialog-title">${ev.title}</h2>
-        <p class="dialog-lead">${ev.body}</p>
+        <h2 class="dialog-title">${escapeHtml(ev.title)}</h2>
+        <p class="dialog-lead">${escapeHtml(ev.body)}</p>
         <div class="control-row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px;">
           ${choicesHtml}
         </div>
@@ -169,20 +456,20 @@ export function renderBackdropModalHtml(
     return `
       <div class="dialog-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-          <span class="badge badge-pos">📖 Warren Guide • Step ${tutPrompt.stepNumber} of ${tutPrompt.totalSteps}</span>
+          <span class="badge badge-pos">${t('modal.tutorial.badge', { step: tutPrompt.stepNumber, total: tutPrompt.totalSteps })}</span>
           <button
             data-action="disable-tutorial"
             style="padding:3px 8px;font-size:11px;"
-            title="Turn off all remaining tutorial popups (can be re-enabled in the top-right HUD)"
+            title="${t('modal.tutorial.skipTitle')}"
           >
-            Skip Tutorial Tips
+            ${t('modal.tutorial.skip')}
           </button>
         </div>
         <h2 class="dialog-title">${tutPrompt.title}</h2>
         <div>${paragraphsHtml}</div>
         <div class="control-row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-top:6px;">
           <button data-action="dismiss-tutorial">
-            ${state.speed === 0 ? 'Look Around (Stay Paused)' : 'Got It'}
+            ${state.speed === 0 ? t('modal.tutorial.dismissPaused') : t('modal.tutorial.dismiss')}
           </button>
           <button
             data-action="tutorial-primary-action"
@@ -214,19 +501,19 @@ export function renderBackdropModalHtml(
               : undefined;
           const sourceLabel =
             notionInstance?.source === 'reflection'
-              ? '💭 Reflected'
+              ? t('common.sourceReflected')
               : notionInstance?.source === 'imagination'
-                ? '✨ Imagined'
-                : '👁 Observed';
+                ? t('common.sourceImagined')
+                : t('common.sourceObserved');
           const unlockLabel = targetFact
-            ? `Unlocks: <strong>${targetFact.name}</strong>`
-            : `Outcome: <strong>Untested Hunch (Sift in Workshop)</strong>`;
+            ? t('modal.contemplation.unlocksFact', { fact: `<strong>${targetFact.name}</strong>` })
+            : t('modal.contemplation.unlocksHunch', { hunch: `<strong>${t('common.untestedHunch')}</strong>` });
 
           return `
             <div class="section-card" style="border-color:rgba(240,190,99,0.4);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <strong style="color:#ffe29a;font-size:14px;">${def?.name ?? cand.defId}</strong>
-                <span class="badge">${sourceLabel} • ${def?.ponderTicks ?? 300}t</span>
+                <span class="badge">${sourceLabel} • ${t('common.ticksSuffix', { ticks: def?.ponderTicks ?? 300 })}</span>
               </div>
               <div class="small-note">${def?.description ?? ''}</div>
               <div class="small-note" style="color:#c8f0be;">${unlockLabel}</div>
@@ -236,14 +523,14 @@ export function renderBackdropModalHtml(
                   data-notion-id="${cand.notionInstanceId}"
                   class="btn-primary"
                 >
-                  🧠 Have ${prompt.shamanName} Ponder This
+                  ${t('modal.contemplation.ponderBtn', { name: escapeHtml(prompt.shamanName) })}
                 </button>
                 <button
                   data-action="dismiss-notion"
                   data-shaman-id="${prompt.shamanId}"
                   data-notion-id="${cand.notionInstanceId}"
                 >
-                  Dismiss
+                  ${t('common.dismiss')}
                 </button>
               </div>
             </div>
@@ -253,18 +540,24 @@ export function renderBackdropModalHtml(
 
       return `
         <div class="dialog-card">
-          <h2 class="dialog-title">💭 ${prompt.shamanName}'s Contemplations</h2>
+          <h2 class="dialog-title">${t('modal.contemplation.title', { name: escapeHtml(prompt.shamanName) })}</h2>
           <p class="dialog-lead">
-            With the <strong>Shaman's Workshop</strong> in <strong>${prompt.workshopChamberName}</strong> ready, <strong>${prompt.shamanName}</strong> weighs ${prompt.candidates.length} promising notion${prompt.candidates.length === 1 ? '' : 's'}. Select one to ponder:
+            ${t('modal.contemplation.lead', {
+              workshop: `<strong>${t('common.shamansWorkshop')}</strong>`,
+              chamber: `<strong>${prompt.workshopChamberName}</strong>`,
+              name: `<strong>${escapeHtml(prompt.shamanName)}</strong>`,
+              count: prompt.candidates.length,
+              s: prompt.candidates.length === 1 ? '' : 's'
+            })}
           </p>
           <div style="display:flex;flex-direction:column;gap:8px;">
             ${cardsHtml}
           </div>
           <div class="control-row" style="justify-content:flex-end;margin-top:8px;">
             <button data-action="open-mind-from-contemplation" class="btn-teal">
-              🧠 View All in Shaman's Mind
+              ${t('modal.contemplation.viewAll')}
             </button>
-            <button data-action="close-shaman-contemplation">Decide Later</button>
+            <button data-action="close-shaman-contemplation">${t('modal.contemplation.decideLater')}</button>
           </div>
         </div>
       `;

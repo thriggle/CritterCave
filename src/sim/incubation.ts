@@ -9,6 +9,7 @@ import {
   HATCHLING_START_SIZE
 } from '../data/constants';
 import { INCUBATION_RULE_DEFS, INCUBATION_RULES, IncubationRuleDef } from '../data/incubation';
+import { t } from '../data/strings';
 import {
   Cave,
   Chamber,
@@ -142,24 +143,24 @@ export function queueEggHaulToNest(
   targetSlotIndex?: number
 ): { ok: true; slotIndex: number } | { ok: false; error: string } {
   const egg = state.eggs[eggId];
-  if (!egg) return { ok: false, error: 'Egg not found.' };
+  if (!egg) return { ok: false, error: t('sim.incubation.errorEggNotFound') };
   const cave = state.caves[egg.caveId] ?? state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'Cave not found.' };
+  if (!cave) return { ok: false, error: t('sim.common.caveNotFound') };
 
   const targetChamber = cave.chambers[targetChamberId];
   if (!targetChamber || !targetChamber.excavated) {
-    return { ok: false, error: 'Target chamber must be excavated.' };
+    return { ok: false, error: t('sim.incubation.errorChamberNotExcavated') };
   }
 
   let chosenSlotIndex: number | null = null;
   if (targetSlotIndex !== undefined) {
     const slot = targetChamber.slots[targetSlotIndex];
     if (!slot || slot.component !== 'egg_nest' || slot.buildingComponent) {
-      return { ok: false, error: 'Target slot is not a built Egg Nest.' };
+      return { ok: false, error: t('sim.incubation.errorNotBuiltNest') };
     }
     const used = countEggsInNestSlot(state, cave.id, targetChamberId, targetSlotIndex, egg.id);
     if (used >= COMPONENT_CATALOG.egg_nest.eggCapacity) {
-      return { ok: false, error: `${targetChamber.name} Egg Nest slot is at capacity.` };
+      return { ok: false, error: t('sim.incubation.errorNestSlotFull', { chamber: targetChamber.name }) };
     }
     chosenSlotIndex = targetSlotIndex;
   } else {
@@ -167,13 +168,13 @@ export function queueEggHaulToNest(
     if (chosenSlotIndex === null) {
       return {
         ok: false,
-        error: `${targetChamber.name} has no built Egg Nest with open capacity.`
+        error: t('sim.incubation.errorNoOpenNest', { chamber: targetChamber.name })
       };
     }
   }
 
   if (egg.chamberId === targetChamberId && egg.nestedSlotIndex === chosenSlotIndex) {
-    return { ok: false, error: 'Egg is already nestled in that Egg Nest.' };
+    return { ok: false, error: t('sim.incubation.errorAlreadyNested') };
   }
 
   // Un-nest from any prior slot so a hauler can pick it up cleanly
@@ -184,7 +185,7 @@ export function queueEggHaulToNest(
   addLog(
     state,
     'info',
-    `Marked clutch egg (${egg.id}) to be physically hauled to ${targetChamber.name} Egg Nest.`
+    t('sim.incubation.logQueuedHaul', { eggId: egg.id, chamber: targetChamber.name })
   );
   return { ok: true, slotIndex: chosenSlotIndex };
 }
@@ -200,24 +201,24 @@ export function moveEggToChamber(
 ): { ok: true } | { ok: false; error: string } {
   const egg = state.eggs[eggId];
   if (!egg) {
-    return { ok: false, error: 'Egg not found.' };
+    return { ok: false, error: t('sim.incubation.errorEggNotFound') };
   }
 
   const cave = state.caves[egg.caveId] ?? state.caves[state.activeCaveId];
   if (!cave) {
-    return { ok: false, error: 'Cave not found.' };
+    return { ok: false, error: t('sim.common.caveNotFound') };
   }
 
   const targetChamber = cave.chambers[targetChamberId];
   if (!targetChamber || !targetChamber.excavated) {
-    return { ok: false, error: 'Target chamber must be excavated before placing eggs.' };
+    return { ok: false, error: t('sim.incubation.errorMustExcavateFirst') };
   }
 
   const eggNestSlots = targetChamber.slots.filter(
     (s) => s.component === 'egg_nest' && !s.buildingComponent
   );
   if (egg.chamberId === targetChamberId && (eggNestSlots.length === 0 || egg.nestedSlotIndex !== null)) {
-    return { ok: false, error: 'Egg is already resting in that chamber.' };
+    return { ok: false, error: t('sim.incubation.errorAlreadyInChamber') };
   }
 
   let nestSlotIndex: number | null = null;
@@ -227,7 +228,7 @@ export function moveEggToChamber(
       const totalCapacity = eggNestSlots.length * COMPONENT_CATALOG.egg_nest.eggCapacity;
       return {
         ok: false,
-        error: `${targetChamber.name} Egg Nest is at capacity (${totalCapacity}/${totalCapacity} eggs).`
+        error: t('sim.incubation.errorNestChamberFull', { chamber: targetChamber.name, cap: totalCapacity })
       };
     }
     nestSlotIndex = openIdx;
@@ -241,7 +242,10 @@ export function moveEggToChamber(
   addLog(
     state,
     'info',
-    `Placed clutch egg into ${targetChamber.name}${nestSlotIndex !== null ? ' Egg Nest' : ''}.`
+    t('sim.incubation.logPlacedEgg', {
+      chamber: targetChamber.name,
+      suffix: nestSlotIndex !== null ? t('sim.incubation.eggNestSuffix') : ''
+    })
   );
   return { ok: true };
 }
@@ -357,7 +361,7 @@ export function stepEggIncubation(state: GameState): void {
           addLog(
             state,
             'warning',
-            `An un-nested egg on the cold floor of ${chamber.name} went dormant (+1 Cooled Dormant Egg ration).`
+            t('sim.incubation.logCooled', { chamber: chamber.name })
           );
         }
       }
@@ -495,7 +499,7 @@ export function stepEggIncubation(state: GameState): void {
               observer,
               'arcane',
               'imprinted_hatch',
-              `Saw ${hatchling.name} hatch bearing an inherited ${archetype} bloodline imprint!`
+              t('sim.incubation.witnessImprinted', { name: hatchling.name, arch: archetype })
             );
             trySparkNotionFromObservation(state, observer, 'imprinted_hatch');
           }
@@ -504,10 +508,28 @@ export function stepEggIncubation(state: GameState): void {
         addLog(
           state,
           'discovery',
-          `Crack! An egg hatched in ${chamber.name}: welcome ${hatchling.name} (${hatchling.sex === 'male' ? '♂' : '♀'} ${archetype} hatchling${usedImprint ? ' • Bloodline Imprint' : ''})!`,
+          t('sim.incubation.logHatch', {
+            chamber: chamber.name,
+            name: hatchling.name,
+            sex: hatchling.sex === 'male' ? t('common.maleSymbol') : t('common.femaleSymbol'),
+            arch: archetype,
+            imprint: usedImprint ? t('sim.incubation.hatchImprintTag') : ''
+          }),
           {
-            title: `Egg Hatched: ${hatchling.name}`,
-            detail: `Form: ${archetype} (${hatchling.sex === 'male' ? '♂ Male' : '♀ Female'})${usedImprint ? ' • Inherited Parental Lineage Imprint' : ''}${hatchling.parentNames ? `\nParents: ${hatchling.parentNames[0]} × ${hatchling.parentNames[1]}` : ''}\nHatched in ${chamber.name}.`,
+            kind: 'hatch',
+            title: t('sim.incubation.hatchTitle', { name: hatchling.name }),
+            detail: t('sim.incubation.hatchDetail', {
+              arch: archetype,
+              sex: hatchling.sex === 'male' ? t('common.maleLabel') : t('common.femaleLabel'),
+              imprint: usedImprint ? t('sim.incubation.hatchImprintDetail') : '',
+              parents: hatchling.parentNames
+                ? t('sim.incubation.hatchParentsDetail', {
+                    parentA: hatchling.parentNames[0],
+                    parentB: hatchling.parentNames[1]
+                  })
+                : '',
+              chamber: chamber.name
+            }),
             focusEntity: { type: 'critter', id: hatchling.id, label: hatchling.name }
           }
         );
@@ -548,9 +570,9 @@ export function stepHatchlingMaturation(state: GameState): void {
       0.78,
       Math.min(1.4, (previewRule?.adultSize ?? 1.0) + sizeOffset)
     );
-    const t = critter.growthProgress / 100;
+    const progressRatio = critter.growthProgress / 100;
     critter.size = Number(
-      (HATCHLING_START_SIZE + (targetAdultSize - HATCHLING_START_SIZE) * t).toFixed(2)
+      (HATCHLING_START_SIZE + (targetAdultSize - HATCHLING_START_SIZE) * progressRatio).toFixed(2)
     );
 
     if (critter.growthProgress >= 100) {
@@ -589,10 +611,18 @@ export function stepHatchlingMaturation(state: GameState): void {
       addLog(
         state,
         'good',
-        `${critter.name} (${critter.sex === 'male' ? '♂' : '♀'} ${finalRule?.name ?? critter.archetype}) has matured into an adult worker!`,
+        t('sim.incubation.logMatured', {
+          name: critter.name,
+          sex: critter.sex === 'male' ? t('common.maleSymbol') : t('common.femaleSymbol'),
+          form: finalRule?.name ?? critter.archetype
+        }),
         {
-          title: `Matured: ${critter.name}`,
-          detail: `Adult form: ${finalRule?.name ?? critter.archetype} • Size ${critter.size.toFixed(2)}\n${finalRule?.description ?? 'Ready for full colony duties.'}`,
+          title: t('sim.incubation.maturedTitle', { name: critter.name }),
+          detail: t('sim.incubation.maturedDetail', {
+            form: finalRule?.name ?? critter.archetype,
+            size: critter.size.toFixed(2),
+            desc: finalRule?.description ?? t('sim.incubation.maturedDefaultDesc')
+          }),
           focusEntity: { type: 'critter', id: critter.id, label: critter.name }
         }
       );

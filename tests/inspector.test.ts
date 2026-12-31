@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../src/data/components';
+import { getItemDef } from '../src/data/items';
+import { FACT_CATALOG } from '../src/data/progression';
+import { t } from '../src/data/strings';
 import { createEggEntity, createTitleGameState } from '../src/sim/factory';
 import { startQuickStartDay1 } from '../src/sim/intro';
 import { connectExistingChambers, planFreeformChamberDig } from '../src/sim/logistics';
@@ -50,8 +54,16 @@ describe('Inspector Component Build Cost Highlighting', () => {
       null
     );
 
+    const stoneName = getItemDef('stone')!.name;
+    const woodName = getItemDef('wood')!.name;
+    const clayName = getItemDef('clay')!.name;
+
     const denHtml = getBuildOptionHtml(html, 'den');
-    expect(denHtml).toContain('Cost: 1 Rough Stone, <span class="cost-missing">2 Dry Firewood</span>, 1 River Clay');
+    expect(denHtml).toContain(
+      t('common.costFormat', {
+        cost: `1 ${stoneName}, <span class="cost-missing">2 ${woodName}</span>, 1 ${clayName}`
+      })
+    );
     expect(denHtml).toContain('disabled');
 
     const cacheHtml = getBuildOptionHtml(html, 'cache');
@@ -60,13 +72,22 @@ describe('Inspector Component Build Cost Highlighting', () => {
 
     const eggNestHtml = getBuildOptionHtml(html, 'egg_nest');
     expect(eggNestHtml).toContain(
-      'Cost: 2 Rough Stone, <span class="cost-missing">2 Dry Firewood</span>, <span class="cost-missing">3 River Clay</span>'
+      t('common.costFormat', {
+        cost: `2 ${stoneName}, <span class="cost-missing">2 ${woodName}</span>, <span class="cost-missing">3 ${clayName}</span>`
+      })
     );
     expect(eggNestHtml).toContain('disabled');
 
     // Locked component renders lock text without cost-missing spans
     const armoryHtml = getBuildOptionHtml(html, 'armory');
-    expect(armoryHtml).toContain('Locked');
+    const armoryReqFact = FACT_CATALOG[COMPONENT_CATALOG.armory.requiredFact!]?.name ?? '';
+    expect(armoryHtml).toContain(
+      t('inspector.chamber.lockedWrap', {
+        hint: t('inspector.chamber.lockArmory', {
+          fact: armoryReqFact || t('inspector.chamber.lockArmoryDefault')
+        })
+      })
+    );
     expect(armoryHtml).not.toContain('cost-missing');
   });
 
@@ -106,9 +127,10 @@ describe('Inspector Component Build Cost Highlighting', () => {
       null
     );
 
+    const woodName = getItemDef('wood')!.name;
     const denHtml = getBuildOptionHtml(html, 'den');
-    expect(denHtml).toContain('<span class="cost-missing">2 Dry Firewood</span>');
-    expect(denHtml).toContain('(2 Dry Firewood reserved)');
+    expect(denHtml).toContain(`<span class="cost-missing">2 ${woodName}</span>`);
+    expect(denHtml).toContain(`(${t('common.reservedSuffix', { count: 2, name: woodName })})`);
     expect(denHtml).toContain('disabled');
 
     const cacheHtml = getBuildOptionHtml(html, 'cache');
@@ -145,15 +167,23 @@ describe('Inspector Component Build Cost Highlighting', () => {
       null
     );
 
+    const woodName = getItemDef('wood')!.name;
+    const stoneName = getItemDef('stone')!.name;
+    const vinesName = getItemDef('vines')!.name;
+
     const pickHtml = getCraftOptionHtml(html, 'stone_pick');
     expect(pickHtml).toContain(
-      'Cost: 1 Dry Firewood, <span class="cost-missing">2 Rough Stone</span>'
+      t('common.costFormat', {
+        cost: `1 ${woodName}, <span class="cost-missing">2 ${stoneName}</span>`
+      })
     );
     expect(pickHtml).toContain('disabled');
 
     const sackHtml = getCraftOptionHtml(html, 'woven_sack');
     expect(sackHtml).toContain(
-      'Cost: <span class="cost-missing">3 Tough Bramble Vines</span>'
+      t('common.costFormat', {
+        cost: `<span class="cost-missing">3 ${vinesName}</span>`
+      })
     );
     expect(sackHtml).toContain('disabled');
 
@@ -162,7 +192,9 @@ describe('Inspector Component Build Cost Highlighting', () => {
     expect(capHtml).not.toContain('disabled');
 
     const totemHtml = getCraftOptionHtml(html, 'totem_headdress');
-    expect(totemHtml).toContain('Requires');
+    expect(totemHtml).toContain(
+      t('common.requiresFact', { fact: FACT_CATALOG.shaman_regalia.name })
+    );
     expect(totemHtml).not.toContain('cost-missing');
 
     // Queued same recipe checks targetQueueCount = 2 -> needs 2 wood, 4 stone total
@@ -178,7 +210,9 @@ describe('Inspector Component Build Cost Highlighting', () => {
     );
     const queuedPickHtml = getCraftOptionHtml(queuedHtml, 'stone_pick');
     expect(queuedPickHtml).toContain(
-      'Cost: 1 Dry Firewood, <span class="cost-missing">2 Rough Stone</span>'
+      t('common.costFormat', {
+        cost: `1 ${woodName}, <span class="cost-missing">2 ${stoneName}</span>`
+      })
     );
     expect(queuedPickHtml).toContain('disabled');
   });
@@ -211,19 +245,27 @@ describe('Inspector Component Build Cost Highlighting', () => {
       null
     );
 
+    const stoneName = getItemDef('stone')!.name;
+    const woodName = getItemDef('wood')!.name;
+    const clayName = getItemDef('clay')!.name;
+
     const ladderHtml = getEnhancementOptionHtml(html, 'ladder');
-    expect(ladderHtml).toContain('Installed');
+    expect(ladderHtml).toContain(t('inspector.connection.installed'));
     expect(ladderHtml).not.toContain('cost-missing');
 
     const pitTrapHtml = getEnhancementOptionHtml(html, 'pit_trap');
     expect(pitTrapHtml).toContain(
-      'Cost: 2 Rough Stone, <span class="cost-missing">2 Dry Firewood</span>, 1 River Clay'
+      t('common.costFormat', {
+        cost: `2 ${stoneName}, <span class="cost-missing">2 ${woodName}</span>, 1 ${clayName}`
+      })
     );
     expect(pitTrapHtml).toContain('disabled');
 
     const disguiseHtml = getEnhancementOptionHtml(html, 'disguised_entrance');
     expect(disguiseHtml).toContain(
-      'Cost: 1 Rough Stone, <span class="cost-missing">3 Dry Firewood</span>, 1 River Clay'
+      t('common.costFormat', {
+        cost: `1 ${stoneName}, <span class="cost-missing">3 ${woodName}</span>, 1 ${clayName}`
+      })
     );
     expect(disguiseHtml).toContain('disabled');
 
@@ -235,7 +277,9 @@ describe('Inspector Component Build Cost Highlighting', () => {
       null
     );
     const lockedPitHtml = getEnhancementOptionHtml(lockedHtml, 'pit_trap');
-    expect(lockedPitHtml).toContain('Requires');
+    expect(lockedPitHtml).toContain(
+      t('common.requiresFact', { fact: FACT_CATALOG.pit_traps.name })
+    );
     expect(lockedPitHtml).not.toContain('cost-missing');
   });
 });
@@ -261,7 +305,7 @@ describe('Inspector Collapse Controls', () => {
     );
     expect(blockedHtml).toContain('data-action="collapse-tunnel"');
     expect(blockedHtml).toContain('disabled');
-    expect(blockedHtml).toContain('Cave Mouth');
+    expect(blockedHtml).toContain(t('common.caveMouth'));
 
     // Add two excavated chambers and a cross-tunnel with a ladder enhancement
     cave.pockets = {};
@@ -284,8 +328,8 @@ describe('Inspector Collapse Controls', () => {
       null
     );
     expect(openHtml).toContain(`data-connection-id="${cross.connectionId}"`);
-    expect(openHtml).toContain('Rope & Peg Ladder');
-    expect(openHtml).toContain('Collapse Tunnel');
+    expect(openHtml).toContain(ENHANCEMENT_CATALOG.ladder.name);
+    expect(openHtml).toContain(t('inspector.connection.collapseBtn'));
     const btnStart = openHtml.indexOf('data-action="collapse-tunnel"');
     const btnEnd = openHtml.indexOf('</button>', btnStart);
     expect(openHtml.slice(btnStart, btnEnd)).not.toContain('disabled');
@@ -313,7 +357,7 @@ describe('Inspector Collapse Controls', () => {
       { mode: 'none', originChamberId: null, digSize: 'small' },
       null
     );
-    expect(plannedHtml).toContain('Cancel Excavation');
+    expect(plannedHtml).toContain(t('inspector.collapse.btnPlanned'));
     expect(plannedHtml).toContain('data-action="collapse-chamber"');
 
     // Excavated chamber with component -> disabled with dismantle prompt
@@ -324,7 +368,9 @@ describe('Inspector Collapse Controls', () => {
       { mode: 'none', originChamberId: null, digSize: 'small' },
       null
     );
-    expect(withCompHtml).toContain('Dismantle all components (Stone Cache)');
+    expect(withCompHtml).toContain(
+      t('sim.logistics.errorCollapseBuiltComponents', { names: COMPONENT_CATALOG.cache.name })
+    );
     const compBtnStart = withCompHtml.indexOf('data-action="collapse-chamber"');
     const compBtnEnd = withCompHtml.indexOf('</button>', compBtnStart);
     expect(withCompHtml.slice(compBtnStart, compBtnEnd)).toContain('disabled');
@@ -335,13 +381,14 @@ describe('Inspector Collapse Controls', () => {
     const egg = createEggEntity(state, cave.id, extra.id);
     state.eggs[egg.id] = egg;
 
+    const looseSummary = `3 ${getItemDef('stone')!.name}, ${t('sim.logistics.clutchEggLabel', { count: 1, s: '' })}`;
     const looseHtml = renderInspectorHtml(
       state,
       { mode: 'none', originChamberId: null, digSize: 'small' },
       null
     );
-    expect(looseHtml).toContain('3 Rough Stone, 1 Clutch Egg');
-    expect(looseHtml).toContain('Collapse Cavern...');
+    expect(looseHtml).toContain(looseSummary);
+    expect(looseHtml).toContain(t('inspector.collapse.btnExcavatedEllipsis'));
 
     const confirmHtml = renderInspectorHtml(
       state,
@@ -349,8 +396,8 @@ describe('Inspector Collapse Controls', () => {
       null,
       extra.id
     );
-    expect(confirmHtml).toContain('Are you sure?');
-    expect(confirmHtml).toContain('3 Rough Stone, 1 Clutch Egg');
+    expect(confirmHtml).toContain(t('inspector.collapse.confirmTitle'));
+    expect(confirmHtml).toContain(looseSummary);
     expect(confirmHtml).toContain('data-action="confirm-collapse-chamber"');
     expect(confirmHtml).toContain('data-action="cancel-collapse-chamber"');
   });

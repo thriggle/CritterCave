@@ -17,6 +17,7 @@ import {
   ITEM_CATALOG,
   ItemDefinition
 } from '../data/items';
+import { t, tList } from '../data/strings';
 import {
   Cave,
   Chamber,
@@ -69,17 +70,6 @@ import {
   recordWitnessedEvent
 } from './stats';
 
-const CHAMBER_BASE_NAMES = [
-  'Echo Nook',
-  'Mossy Hollow',
-  'Slate Gallery',
-  'Dripstone Vault',
-  'Whisper Alcove',
-  'Pebble Hall',
-  'Root Warren',
-  'Deep Burrow'
-];
-
 export function getFloorClutterMultiplier(chamber: Chamber): number {
   const looseBulk = sumInventoryBulk(chamber.floorPile);
   if (looseBulk <= FLOOR_CLUTTER_THRESHOLD) return 1;
@@ -95,12 +85,12 @@ export function planFreeformChamberDig(
   size: 'small' | 'large' = 'small'
 ): { ok: true; chamberId: string } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
 
   if (size === 'large' && !state.progression.facts.includes('large_chambers')) {
     return {
       ok: false,
-      error: 'Large 3-slot chambers require discovering Vaulted Large Chambers first.'
+      error: t('sim.logistics.errorLargeFact')
     };
   }
 
@@ -109,7 +99,8 @@ export function planFreeformChamberDig(
 
   const chamberId = nextId(state, 'chamber');
   const count = Object.keys(cave.chambers).length;
-  const name = CHAMBER_BASE_NAMES[count % CHAMBER_BASE_NAMES.length];
+  const chamberNames = tList('sim.logistics.chamberNames');
+  const name = chamberNames[count % chamberNames.length];
   const slotCount = size === 'large' ? LARGE_CHAMBER_SLOTS : SMALL_CHAMBER_SLOTS;
   const slots = Array.from({ length: slotCount }, (_, idx) => createChamberSlot(idx, null));
 
@@ -146,7 +137,7 @@ export function planFreeformChamberDig(
   };
 
   state.selectedEntity = { type: 'chamber', id: chamberId };
-  addLog(state, 'info', `Marked rock wall for excavation: ${name}. Assign a critter to dig!`);
+  addLog(state, 'info', t('sim.logistics.logPlanDig', { name }));
   return { ok: true, chamberId };
 }
 
@@ -156,11 +147,11 @@ export function planPocketChamberDig(
   fromChamberId?: string
 ): { ok: true; chamberId: string } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
 
   const pocket = cave.pockets[pocketId];
   if (!pocket || pocket.visibility === 'excavated' || pocket.visibility === 'hidden') {
-    return { ok: false, error: 'Pocket is not reachable yet.' };
+    return { ok: false, error: t('sim.logistics.errorPocketUnreachable') };
   }
 
   let origin: Chamber | null = fromChamberId ? cave.chambers[fromChamberId] ?? null : null;
@@ -180,7 +171,7 @@ export function planPocketChamberDig(
   if (!origin) {
     return {
       ok: false,
-      error: 'Too far from any excavated chamber—dig an intermediate tunnel closer first.'
+      error: t('sim.logistics.errorPocketTooFar')
     };
   }
 
@@ -222,7 +213,7 @@ export function planPocketChamberDig(
   addLog(
     state,
     'discovery',
-    `Began tunneling toward ${pocket.name} (${pocket.elementalTag.toUpperCase()} vein)!`
+    t('sim.logistics.logDigPocket', { name: pocket.name, elem: pocket.elementalTag.toUpperCase() })
   );
   return { ok: true, chamberId };
 }
@@ -233,17 +224,17 @@ export function connectExistingChambers(
   chamberBId: string
 ): { ok: true; connectionId: string } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
-  if (chamberAId === chamberBId) return { ok: false, error: 'Cannot connect a chamber to itself.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
+  if (chamberAId === chamberBId) return { ok: false, error: t('sim.logistics.errorConnectSelf') };
 
   const a = cave.chambers[chamberAId];
   const b = cave.chambers[chamberBId];
-  if (!a || !b) return { ok: false, error: 'Invalid chambers.' };
+  if (!a || !b) return { ok: false, error: t('sim.logistics.errorInvalidChambers') };
   if (areNodesConnected(cave, chamberAId, chamberBId)) {
-    return { ok: false, error: 'These chambers are already connected.' };
+    return { ok: false, error: t('sim.logistics.errorAlreadyConnected') };
   }
   if (distance2D(a.pos, b.pos) > MAX_TUNNEL_LENGTH * 1.15) {
-    return { ok: false, error: 'Chambers are too far apart for a direct cross-tunnel.' };
+    return { ok: false, error: t('sim.logistics.errorCrossTunnelFar') };
   }
 
   const connId = nextId(state, 'conn');
@@ -253,7 +244,7 @@ export function connectExistingChambers(
     toId: chamberBId,
     enhancements: []
   };
-  addLog(state, 'info', `Carved connecting cross-tunnel between ${a.name} and ${b.name}.`);
+  addLog(state, 'info', t('sim.logistics.logCrossTunnel', { a: a.name, b: b.name }));
   return { ok: true, connectionId: connId };
 }
 
@@ -262,9 +253,9 @@ export function startExpandChamberToLarge(
   chamberId: string
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   if (!state.progression.facts.includes('large_chambers')) {
-    return { ok: false, error: 'Requires Vaulted Large Chambers Fact.' };
+    return { ok: false, error: t('sim.logistics.errorExpandFact') };
   }
 
   const check = canExpandChamberToLarge(cave, chamberId);
@@ -273,7 +264,7 @@ export function startExpandChamberToLarge(
   const ch = cave.chambers[chamberId];
   ch.expandingToLarge = true;
   ch.expandProgress = 0;
-  addLog(state, 'info', `Marked ${ch.name} for expansion into a 3-slot Large Chamber.`);
+  addLog(state, 'info', t('sim.logistics.logExpand', { name: ch.name }));
   return { ok: true };
 }
 
@@ -284,24 +275,24 @@ export function queueSlotComponentBuild(
   componentType: ComponentType
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const chamber = cave.chambers[chamberId];
   if (!chamber || !chamber.excavated) {
-    return { ok: false, error: 'Chamber must finish excavation before building.' };
+    return { ok: false, error: t('sim.logistics.errorExcavateBeforeBuild') };
   }
 
   const slot = chamber.slots[slotIndex];
-  if (!slot) return { ok: false, error: 'Invalid chamber slot.' };
+  if (!slot) return { ok: false, error: t('sim.logistics.errorInvalidSlot') };
   if (slot.component || slot.buildingComponent) {
-    return { ok: false, error: 'Slot is already occupied or under construction.' };
+    return { ok: false, error: t('sim.logistics.errorSlotOccupied') };
   }
 
   const def = COMPONENT_CATALOG[componentType];
   if (!def.buildableByPlayer) {
-    return { ok: false, error: `${def.name} cannot be constructed directly.` };
+    return { ok: false, error: t('sim.logistics.errorNotBuildable', { name: def.name }) };
   }
   if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
-    return { ok: false, error: `Requires discovering ${def.name} first.` };
+    return { ok: false, error: t('sim.logistics.errorRequiresDiscover', { name: def.name }) };
   }
 
   for (const [itemId, reqAmt] of Object.entries(def.cost)) {
@@ -315,8 +306,8 @@ export function queueSlotComponentBuild(
         ok: false,
         error:
           reserved > 0
-            ? `Need ${reqAmt} ${itemName} (${have} unreserved of ${totalStock} in cave; ${reserved} committed to queued builds/crafts).`
-            : `Need ${reqAmt} ${itemName} (cave has ${have}).`
+            ? t('sim.logistics.errorNeedMatReservedFull', { req: reqAmt, item: itemName, have, total: totalStock, reserved })
+            : t('sim.logistics.errorNeedMat', { req: reqAmt, item: itemName, have })
       };
     }
   }
@@ -327,7 +318,7 @@ export function queueSlotComponentBuild(
   addLog(
     state,
     'info',
-    `Planned ${def.name} in ${chamber.name} (Slot ${slotIndex + 1}). Assign a builder to haul materials & construct!`
+    t('sim.logistics.logPlanBuild', { comp: def.name, chamber: chamber.name, slot: slotIndex + 1 })
   );
   return { ok: true };
 }
@@ -338,10 +329,10 @@ export function cancelOrDismantleSlot(
   slotIndex: number
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const chamber = cave.chambers[chamberId];
   const slot = chamber?.slots[slotIndex];
-  if (!chamber || !slot) return { ok: false, error: 'Invalid slot.' };
+  if (!chamber || !slot) return { ok: false, error: t('sim.logistics.errorInvalidSlotShort') };
 
   if (slot.buildingComponent) {
     addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
@@ -405,11 +396,11 @@ export function cancelOrDismantleSlot(
     slot.stored = createEmptyInventory();
     slot.allowedCategories = null;
     syncCaveStockpiles(cave, state.critters);
-    addLog(state, 'info', `Dismantled ${oldName} in ${chamber.name}.`);
+    addLog(state, 'info', t('sim.logistics.logDismantled', { comp: oldName, chamber: chamber.name }));
     return { ok: true };
   }
 
-  return { ok: false, error: 'Slot is empty.' };
+  return { ok: false, error: t('sim.logistics.errorSlotEmpty') };
 }
 
 export function toggleSlotAllowedCategory(
@@ -451,7 +442,10 @@ export function toggleFirePitLit(
   addLog(
     state,
     'info',
-    `${slot.lit ? 'Lit' : 'Doused'} the Fire Pit in ${cave.chambers[chamberId].name}.`
+    t('sim.logistics.logFireToggle', {
+      action: slot.lit ? t('sim.logistics.fireActionLit') : t('sim.logistics.fireActionDoused'),
+      chamber: cave.chambers[chamberId].name
+    })
   );
   return true;
 }
@@ -484,29 +478,29 @@ export function equipItemOnCritter(
 ): { ok: true } | { ok: false; error: string } {
   const critter = state.critters[critterId];
   if (!critter || critter.needs.health <= 0) {
-    return { ok: false, error: 'Critter unavailable.' };
+    return { ok: false, error: t('sim.common.critterUnavailable') };
   }
   if (critter.role === 'hatchling') {
-    return { ok: false, error: 'Hatchlings cannot equip gear yet.' };
+    return { ok: false, error: t('sim.logistics.errorHatchlingEquip') };
   }
   const def = getItemDef(itemId);
   if (!def || def.category !== 'equipment' || !def.equipSlot) {
-    return { ok: false, error: 'Item is not equippable gear.' };
+    return { ok: false, error: t('sim.logistics.errorNotEquippable') };
   }
 
   const cave = state.caves[critter.caveId];
-  if (!cave) return { ok: false, error: 'Cave not found.' };
+  if (!cave) return { ok: false, error: t('sim.common.caveNotFound') };
 
   const src = findNearestItemSource(cave, critter.location.chamberId, itemId);
   if (!src) {
-    return { ok: false, error: `No ${def.name} available in cave storage.` };
+    return { ok: false, error: t('sim.logistics.errorNoItemInStorage', { name: def.name }) };
   }
 
   const srcChamber = cave.chambers[src.chamberId];
   const srcBundle =
     src.slotIndex !== null ? srcChamber.slots[src.slotIndex]?.stored : srcChamber.floorPile;
   if (!srcBundle || getItemCount(srcBundle, itemId) <= 0) {
-    return { ok: false, error: `No ${def.name} available in cave storage.` };
+    return { ok: false, error: t('sim.logistics.errorNoItemInStorage', { name: def.name }) };
   }
 
   // Pull 1 unit from storage
@@ -558,7 +552,7 @@ export function equipItemOnCritter(
   }
 
   syncCaveStockpiles(cave, state.critters);
-  addLog(state, 'info', `${critter.name} equipped ${def.name}.`);
+  addLog(state, 'info', t('sim.logistics.logEquipped', { critter: critter.name, item: def.name }));
 
   // Completed Workshop Apprentice wearing Recognizable Authority regalia immediately graduates!
   if (
@@ -579,14 +573,14 @@ export function unequipSlotOnCritter(
 ): { ok: true } | { ok: false; error: string } {
   const critter = state.critters[critterId];
   if (!critter || critter.needs.health <= 0) {
-    return { ok: false, error: 'Critter unavailable.' };
+    return { ok: false, error: t('sim.common.critterUnavailable') };
   }
   const existing = critter.equipment[slotKey];
   if (!existing) {
-    return { ok: false, error: 'Equipment slot is already empty.' };
+    return { ok: false, error: t('sim.logistics.errorEquipSlotEmpty') };
   }
   const cave = state.caves[critter.caveId];
-  if (!cave) return { ok: false, error: 'Cave not found.' };
+  if (!cave) return { ok: false, error: t('sim.common.caveNotFound') };
 
   critter.equipment[slotKey] = null;
   const chId =
@@ -595,7 +589,7 @@ export function unequipSlotOnCritter(
       : critter.location.chamberId;
   depositItemToCaveStorageOrFloor(cave, chId, existing, 1);
   syncCaveStockpiles(cave, state.critters);
-  addLog(state, 'info', `${critter.name} stowed ${getItemDef(existing)?.name ?? existing}.`);
+  addLog(state, 'info', t('sim.logistics.logUnequipped', { critter: critter.name, item: getItemDef(existing)?.name ?? existing }));
   return { ok: true };
 }
 
@@ -609,13 +603,13 @@ export function assignCritterToTarget(
 ): { ok: true } | { ok: false; error: string } {
   const critter = state.critters[critterId];
   if (!critter || critter.needs.health <= 0) {
-    return { ok: false, error: 'Critter unavailable.' };
+    return { ok: false, error: t('sim.common.critterUnavailable') };
   }
   if (critter.role === 'hatchling') {
-    return { ok: false, error: 'Hatchlings are too young for labor.' };
+    return { ok: false, error: t('sim.logistics.errorHatchlingLabor') };
   }
   if (critter.assignment.mode === 'mission') {
-    return { ok: false, error: `${critter.name} is currently out on an expedition.` };
+    return { ok: false, error: t('sim.logistics.errorOnExpedition', { name: critter.name }) };
   }
 
   // Drop active carried cargo or carried floor egg cleanly onto current chamber floor if reassigned
@@ -663,11 +657,11 @@ export function assignCritterToTarget(
 
   const cave = state.caves[critter.caveId];
   const chamber = cave?.chambers[chamberId];
-  if (!chamber) return { ok: false, error: 'Chamber not found.' };
+  if (!chamber) return { ok: false, error: t('sim.logistics.errorChamberNotFound') };
 
   if (slotIndex !== null) {
     const slot = chamber.slots[slotIndex];
-    if (!slot) return { ok: false, error: 'Invalid slot.' };
+    if (!slot) return { ok: false, error: t('sim.logistics.errorInvalidSlotShort') };
     if (slot.component && !slot.buildingComponent && !options?.forNotionTransfer) {
       const def = COMPONENT_CATALOG[slot.component];
       if (slot.component === 'shaman_workshop' && critter.role !== 'shaman') {
@@ -682,14 +676,13 @@ export function assignCritterToTarget(
           if (!hasRegaliaFact) {
             return {
               ok: false,
-              error:
-                'Only a Shaman can staff the Workshop until Symbols of Tribal Authority is discovered.'
+              error: t('sim.logistics.errorWorkshopShamanOnly')
             };
           }
           if (!gifted) {
             return {
               ok: false,
-              error: `${critter.name} is not Mentally Gifted (needs mental trait sum ≥ 26, savant trait ≥ 9, or Arcane ≥ 30 with sum ≥ 22).`
+              error: t('sim.logistics.errorNotGifted', { name: critter.name })
             };
           }
           const existingApprentice = Object.values(state.critters).some(
@@ -704,7 +697,7 @@ export function assignCritterToTarget(
           if (existingApprentice) {
             return {
               ok: false,
-              error: 'This Workshop already has an assigned Gifted Apprentice.'
+              error: t('sim.logistics.errorWorkshopApprenticeFull')
             };
           }
         }
@@ -721,7 +714,7 @@ export function assignCritterToTarget(
         if (currentStaff >= def.maxWorkers) {
           return {
             ok: false,
-            error: `${def.name} already has maximum workers (${def.maxWorkers}).`
+            error: t('sim.logistics.errorSlotMaxWorkers', { name: def.name, max: def.maxWorkers })
           };
         }
       }
@@ -757,11 +750,11 @@ export function queueSlotEquipmentCraft(
   count = 1
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const chamber = cave.chambers[chamberId];
   const slot = chamber?.slots[slotIndex];
   if (!chamber || !chamber.excavated || !slot || !slot.component || slot.buildingComponent) {
-    return { ok: false, error: 'Built crafting station required.' };
+    return { ok: false, error: t('sim.logistics.errorBuiltStationRequired') };
   }
 
   const def = getItemDef(itemId);
@@ -770,14 +763,14 @@ export function queueSlotEquipmentCraft(
     !def.craftCost ||
     !(def.craftedAt ?? []).includes(slot.component)
   ) {
-    return { ok: false, error: `${def?.name ?? itemId} cannot be crafted here.` };
+    return { ok: false, error: t('sim.logistics.errorCannotCraftHere', { name: def?.name ?? itemId }) };
   }
   if (slot.inscribingFactId) {
-    return { ok: false, error: 'Cancel or finish the active tablet inscription first.' };
+    return { ok: false, error: t('sim.logistics.errorFinishInscriptionFirst') };
   }
 
   if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
-    return { ok: false, error: `Requires discovering ${def.requiredFact} first.` };
+    return { ok: false, error: t('sim.logistics.errorRequiresDiscover', { name: def.requiredFact }) };
   }
 
   const addCount = Math.max(1, Math.floor(count));
@@ -798,8 +791,8 @@ export function queueSlotEquipmentCraft(
         ok: false,
         error:
           reservedElsewhere > 0
-            ? `Need ${totalNeeded} ${itemName} (${have} unreserved; ${reservedElsewhere} committed to queued builds/crafts).`
-            : `Need ${totalNeeded} ${itemName} (cave has ${have}).`
+            ? t('sim.logistics.errorNeedMatReservedCraft', { req: totalNeeded, item: itemName, have, reserved: reservedElsewhere })
+            : t('sim.logistics.errorNeedMat', { req: totalNeeded, item: itemName, have })
       };
     }
   }
@@ -819,7 +812,12 @@ export function queueSlotEquipmentCraft(
   addLog(
     state,
     'info',
-    `Queued crafting ${def.name} (×${slot.craftQueueCount}) at ${COMPONENT_CATALOG[slot.component].name} in ${chamber.name}.`
+    t('sim.logistics.logQueuedCraft', {
+      item: def.name,
+      count: slot.craftQueueCount,
+      station: COMPONENT_CATALOG[slot.component].name,
+      chamber: chamber.name
+    })
   );
   return { ok: true };
 }
@@ -830,11 +828,11 @@ export function cancelSlotEquipmentCraft(
   slotIndex: number
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const chamber = cave.chambers[chamberId];
   const slot = chamber?.slots[slotIndex];
   if (!chamber || !slot || !slot.craftingItemId) {
-    return { ok: false, error: 'No active crafting order on this slot.' };
+    return { ok: false, error: t('sim.logistics.errorNoActiveCraft') };
   }
 
   const oldName = getItemDef(slot.craftingItemId)?.name ?? slot.craftingItemId;
@@ -846,7 +844,7 @@ export function cancelSlotEquipmentCraft(
   slot.workProgress = 0;
   syncCaveStockpiles(cave, state.critters);
 
-  addLog(state, 'info', `Cancelled crafting ${oldName} in ${chamber.name}.`);
+  addLog(state, 'info', t('sim.logistics.logCancelledCraft', { item: oldName, chamber: chamber.name }));
   return { ok: true };
 }
 
@@ -857,20 +855,20 @@ export function queueClayworksTabletInscription(
   factId: string
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const chamber = cave.chambers[chamberId];
   const slot = chamber?.slots[slotIndex];
   if (!chamber || !chamber.excavated || !slot || slot.component !== 'clayworks' || slot.buildingComponent) {
-    return { ok: false, error: 'Built Clayworks kiln required.' };
+    return { ok: false, error: t('sim.logistics.errorClayworksRequired') };
   }
   if (!state.progression.facts.includes(factId)) {
-    return { ok: false, error: 'That Fact is not known yet.' };
+    return { ok: false, error: t('sim.logistics.errorFactUnknown') };
   }
   if ((cave.inscribedTablets ?? []).some((t) => t.factId === factId)) {
-    return { ok: false, error: 'That Fact is already preserved on an inscribed clay tablet.' };
+    return { ok: false, error: t('sim.logistics.errorFactAlreadyInscribed') };
   }
   if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
-    return { ok: false, error: 'Cancel or finish the active pottery batch before inscribing a tablet.' };
+    return { ok: false, error: t('sim.logistics.errorFinishPotteryFirst') };
   }
 
   for (const [matId, reqAmt] of Object.entries(CLAYWORKS_INSCRIBE_COST)) {
@@ -880,7 +878,11 @@ export function queueClayworksTabletInscription(
     if (have < reqAmt) {
       return {
         ok: false,
-        error: `Need ${reqAmt} ${getItemDef(matId)?.name ?? matId} to press and fire a clay tablet (available: ${have}).`
+        error: t('sim.logistics.errorNeedMatInscribe', {
+          req: reqAmt,
+          item: getItemDef(matId)?.name ?? matId,
+          have
+        })
       };
     }
   }
@@ -889,7 +891,7 @@ export function queueClayworksTabletInscription(
   slot.inscribeProgress = 0;
   slot.workProgress = 0;
   syncCaveStockpiles(cave, state.critters);
-  addLog(state, 'info', `Queued cuneiform clay tablet inscription in ${chamber.name}.`);
+  addLog(state, 'info', t('sim.logistics.logQueuedInscribe', { chamber: chamber.name }));
   return { ok: true };
 }
 
@@ -902,7 +904,7 @@ export function cancelClayworksTabletInscription(
   const chamber = cave?.chambers[chamberId];
   const slot = chamber?.slots[slotIndex];
   if (!cave || !chamber || !slot || !slot.inscribingFactId) {
-    return { ok: false, error: 'No active tablet inscription on this slot.' };
+    return { ok: false, error: t('sim.logistics.errorNoActiveInscribe') };
   }
   addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
   slot.deliveredMaterials = createEmptyInventory();
@@ -934,18 +936,18 @@ export function installConnectionEnhancement(
   enhancement: EnhancementType
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const conn = cave.connections[connectionId];
-  if (!conn) return { ok: false, error: 'Tunnel connection not found.' };
+  if (!conn) return { ok: false, error: t('sim.logistics.errorTunnelNotFound') };
 
   if (conn.enhancements.includes(enhancement)) {
-    return { ok: false, error: 'This tunnel enhancement is already installed.' };
+    return { ok: false, error: t('sim.logistics.errorEnhAlreadyInstalled') };
   }
 
   if (isTrapEnhancement(enhancement) && countTunnelTraps(conn.enhancements) >= MAX_TRAPS_PER_TUNNEL) {
     return {
       ok: false,
-      error: `Each tunnel can hold at most ${MAX_TRAPS_PER_TUNNEL} traps. Place additional traps in another chokepoint!`
+      error: t('sim.logistics.errorTrapLimit', { max: MAX_TRAPS_PER_TUNNEL })
     };
   }
 
@@ -953,20 +955,20 @@ export function installConnectionEnhancement(
   if (enhancement === 'disguised_entrance' && !isSurfaceConn) {
     return {
       ok: false,
-      error: 'Brushwood Disguises can only be installed on surface entrance tunnels.'
+      error: t('sim.logistics.errorDisguiseSurfaceOnly')
     };
   }
 
   const chFrom = conn.fromId === 'SURFACE' ? null : cave.chambers[conn.fromId];
   const chTo = conn.toId === 'SURFACE' ? null : cave.chambers[conn.toId];
   if ((chFrom && !chFrom.excavated) || (chTo && !chTo.excavated)) {
-    return { ok: false, error: 'Connected chambers must finish excavation first.' };
+    return { ok: false, error: t('sim.logistics.errorChambersMustExcavate') };
   }
 
   const def = ENHANCEMENT_CATALOG[enhancement];
-  if (!def) return { ok: false, error: 'Unknown enhancement.' };
+  if (!def) return { ok: false, error: t('sim.logistics.errorUnknownEnh') };
   if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
-    return { ok: false, error: `Requires discovering ${def.name} first.` };
+    return { ok: false, error: t('sim.logistics.errorRequiresDiscover', { name: def.name }) };
   }
 
   for (const [itemId, reqAmt] of Object.entries(def.cost)) {
@@ -980,8 +982,8 @@ export function installConnectionEnhancement(
         ok: false,
         error:
           reserved > 0
-            ? `Need ${reqAmt} ${itemName} (${have} unreserved of ${totalStock} in cave; ${reserved} committed to queued builds/crafts).`
-            : `Need ${reqAmt} ${itemName} (cave has ${have}).`
+            ? t('sim.logistics.errorNeedMatReservedFull', { req: reqAmt, item: itemName, have, total: totalStock, reserved })
+            : t('sim.logistics.errorNeedMat', { req: reqAmt, item: itemName, have })
       };
     }
   }
@@ -1006,12 +1008,12 @@ export function installConnectionEnhancement(
   conn.enhancements.push(enhancement);
   stepCaveEnvironment(cave);
   syncCaveStockpiles(cave, state.critters);
-  addLog(state, 'good', `Installed ${def.name} in tunnel!`);
+  addLog(state, 'good', t('sim.logistics.logInstalledEnh', { name: def.name }));
   return { ok: true };
 }
 
 function getTunnelNodeName(cave: Cave, nodeId: string): string {
-  if (nodeId === 'SURFACE') return 'Cave Mouth';
+  if (nodeId === 'SURFACE') return t('common.caveMouth');
   return cave.chambers[nodeId]?.name ?? nodeId;
 }
 
@@ -1021,7 +1023,7 @@ export function canCollapseTunnel(
 ): { valid: true } | { valid: false; reason: string } {
   const conn = cave.connections[connectionId];
   if (!conn) {
-    return { valid: false, reason: 'Tunnel connection not found.' };
+    return { valid: false, reason: t('sim.logistics.errorTunnelNotFound') };
   }
 
   const before = getReachableChambers(cave);
@@ -1033,12 +1035,12 @@ export function canCollapseTunnel(
     if (cutOffIds.length === 1 && !cave.chambers[cutOffIds[0]]?.excavated) {
       return {
         valid: false,
-        reason: `Cannot collapse — ${names[0]} would be cut off from the Cave Mouth. Collapse the chamber instead.`
+        reason: t('sim.logistics.errorCollapseCutOffPlanned', { name: names[0] })
       };
     }
     return {
       valid: false,
-      reason: `Cannot collapse — ${names.join(', ')} would be cut off from the Cave Mouth.`
+      reason: t('sim.logistics.errorCollapseCutOff', { names: names.join(', ') })
     };
   }
 
@@ -1050,7 +1052,7 @@ export function collapseTunnel(
   connectionId: string
 ): { ok: true } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
 
   const check = canCollapseTunnel(cave, connectionId);
   if (!check.valid) return { ok: false, error: check.reason };
@@ -1088,8 +1090,14 @@ export function collapseTunnel(
   syncCaveStockpiles(cave, state.critters);
 
   const enhSuffix =
-    lostEnhancements.length > 0 ? ` (lost: ${lostEnhancements.join(', ')})` : '';
-  addLog(state, 'info', `Collapsed tunnel between ${fromName} and ${toName}${enhSuffix}.`);
+    lostEnhancements.length > 0
+      ? t('sim.logistics.lostSuffix', { names: lostEnhancements.join(', ') })
+      : '';
+  addLog(
+    state,
+    'info',
+    t('sim.logistics.logCollapsedTunnel', { from: fromName, to: toName, suffix: enhSuffix })
+  );
   return { ok: true };
 }
 
@@ -1118,7 +1126,12 @@ function formatLooseChamberContents(chamber: Chamber, looseEggCount: number): st
     parts.push(formatInventorySummary(chamber.floorPile, 6));
   }
   if (looseEggCount > 0) {
-    parts.push(`${looseEggCount} Clutch Egg${looseEggCount === 1 ? '' : 's'}`);
+    parts.push(
+      t('sim.logistics.clutchEggLabel', {
+        count: looseEggCount,
+        s: looseEggCount === 1 ? '' : 's'
+      })
+    );
   }
   return parts.join(', ');
 }
@@ -1137,18 +1150,18 @@ export function getChamberCollapseStatus(
   });
 
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return emptyStatus('No active cave.');
+  if (!cave) return emptyStatus(t('sim.common.noActiveCave'));
 
   const chamber = cave.chambers[chamberId];
-  if (!chamber) return emptyStatus('Chamber not found.');
+  if (!chamber) return emptyStatus(t('sim.logistics.errorChamberNotFound'));
 
   if (Object.keys(cave.chambers).length <= 1) {
-    return emptyStatus('Cannot collapse the last remaining chamber in the cave.');
+    return emptyStatus(t('sim.logistics.errorCollapseLastChamber'));
   }
 
   const excavatedCount = Object.values(cave.chambers).filter((c) => c.excavated).length;
   if (chamber.excavated && excavatedCount <= 1) {
-    return emptyStatus('Cannot collapse the last excavated chamber in the cave.');
+    return emptyStatus(t('sim.logistics.errorCollapseLastExcavated'));
   }
 
   const builtComponents = chamber.slots
@@ -1156,7 +1169,7 @@ export function getChamberCollapseStatus(
     .map((s) => COMPONENT_CATALOG[s.component!]?.name ?? s.component!);
   if (builtComponents.length > 0) {
     return emptyStatus(
-      `Dismantle all components (${builtComponents.join(', ')}) before collapsing.`
+      t('sim.logistics.errorCollapseBuiltComponents', { names: builtComponents.join(', ') })
     );
   }
 
@@ -1164,7 +1177,9 @@ export function getChamberCollapseStatus(
     .filter((s) => s.buildingComponent !== null)
     .map((s) => COMPONENT_CATALOG[s.buildingComponent!]?.name ?? s.buildingComponent!);
   if (queuedBuilds.length > 0) {
-    return emptyStatus(`Cancel construction (${queuedBuilds.join(', ')}) before collapsing.`);
+    return emptyStatus(
+      t('sim.logistics.errorCollapseQueuedBuilds', { names: queuedBuilds.join(', ') })
+    );
   }
 
   const before = getReachableChambers(cave);
@@ -1173,7 +1188,7 @@ export function getChamberCollapseStatus(
   if (cutOffIds.length > 0) {
     const names = cutOffIds.map((id) => cave.chambers[id]?.name ?? id);
     return emptyStatus(
-      `Cannot collapse — ${names.join(', ')} would be cut off from the Cave Mouth. Connect another tunnel or collapse those chambers first.`
+      t('sim.logistics.errorCollapseChamberCutOff', { names: names.join(', ') })
     );
   }
 
@@ -1202,17 +1217,17 @@ export function collapseChamber(
   | { ok: true }
   | { ok: false; error: string; requiresConfirmation?: boolean } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
 
   const status = getChamberCollapseStatus(state, chamberId);
   if (!status.canCollapse) {
-    return { ok: false, error: status.blocker ?? 'Cannot collapse this chamber.' };
+    return { ok: false, error: status.blocker ?? t('sim.logistics.errorCollapseDefault') };
   }
 
   if (status.needsLooseItemConfirm && !options?.forceDestroyLooseItems) {
     return {
       ok: false,
-      error: `Remove loose items (${status.looseItemsSummary}) before collapsing, or confirm to bury and lose them.`,
+      error: t('sim.logistics.errorCollapseLooseConfirm', { summary: status.looseItemsSummary }),
       requiresConfirmation: true
     };
   }
@@ -1248,7 +1263,7 @@ export function collapseChamber(
       Object.values(cave.chambers).find((c) => c.id !== chamberId && c.excavated)?.id ?? null;
   }
   if (!fallbackChamberId) {
-    return { ok: false, error: 'No surviving excavated chamber available.' };
+    return { ok: false, error: t('sim.logistics.errorNoSurvivingChamber') };
   }
 
   for (const connId of removedConnIds) {
@@ -1397,17 +1412,25 @@ export function collapseChamber(
 
   const details: string[] = [];
   if (status.needsLooseItemConfirm && status.looseItemsSummary) {
-    details.push(`buried: ${status.looseItemsSummary}`);
+    details.push(t('sim.logistics.buriedDetail', { summary: status.looseItemsSummary }));
   }
   if (lostEnhancements.length > 0) {
-    details.push(`lost tunnel gear: ${lostEnhancements.join(', ')}`);
+    details.push(t('sim.logistics.lostTunnelGearDetail', { names: lostEnhancements.join(', ') }));
   }
   const detailSuffix = details.length > 0 ? ` (${details.join('; ')})` : '';
 
   if (wasExcavated) {
-    addLog(state, status.needsLooseItemConfirm ? 'warning' : 'info', `Collapsed ${chamberName}${detailSuffix}.`);
+    addLog(
+      state,
+      status.needsLooseItemConfirm ? 'warning' : 'info',
+      t('sim.logistics.logCollapsedChamber', { name: chamberName, suffix: detailSuffix })
+    );
   } else {
-    addLog(state, status.needsLooseItemConfirm ? 'warning' : 'info', `Cancelled excavation of ${chamberName}${detailSuffix}.`);
+    addLog(
+      state,
+      status.needsLooseItemConfirm ? 'warning' : 'info',
+      t('sim.logistics.logCancelledExcavation', { name: chamberName, suffix: detailSuffix })
+    );
   }
 
   return { ok: true };
@@ -1674,16 +1697,16 @@ export function stepPassiveCaveLogistics(state: GameState, cave: Cave): void {
           observer,
           'arcane',
           'spotted_treasure',
-          'Marveled at gleaming treasure trinkets inside the cave.'
+          t('sim.logistics.witnessSpottedTreasure')
         );
       }
       addLog(
         state,
         'discovery',
-        'Glinting trinkets stir a new Notion: "Glittering Pile" — ponder it in a Shaman\'s Workshop to unlock Treasure Hordes!',
+        t('sim.logistics.logTreasureNotion'),
         {
-          title: 'Notion Sparked: Glittering Pile',
-          detail: 'Bright metals, glass, and gems hum with strange resonance when heaped together.',
+          title: t('sim.logistics.treasureNotionTitle'),
+          detail: t('sim.logistics.treasureNotionDetail'),
           openModal: 'mind'
         }
       );
@@ -1718,7 +1741,10 @@ export function stepPassiveCaveLogistics(state: GameState, cave: Cave): void {
         addLog(
           state,
           'warning',
-          `1 unstored ${getItemDef(looseFoodKey)?.name ?? looseFoodKey} spoiled on the damp floor of ${ch.name}. Build a Stone Cache!`
+          t('sim.logistics.logSpoiled', {
+            item: getItemDef(looseFoodKey)?.name ?? looseFoodKey,
+            chamber: ch.name
+          })
         );
       }
     } else {
@@ -1742,10 +1768,21 @@ export function finalizeChamberExcavation(
   addLog(
     state,
     'good',
-    `Excavated ${chamber.name}! Loose stone (+${stoneYield}) and clay (+${clayYield}) are ready to haul.`,
+    t('sim.logistics.logExcavated', {
+      name: chamber.name,
+      stone: stoneYield,
+      clay: clayYield
+    }),
     {
-      title: `Chamber Excavated: ${chamber.name}`,
-      detail: `Size: ${chamber.size.toUpperCase()} (${chamber.slots.length} slot${chamber.slots.length > 1 ? 's' : ''}) • Elemental vein: ${chamber.env.elementalTag.toUpperCase()}\nYielded +${stoneYield} Rough Stone and +${clayYield} River Clay onto the chamber floor.`,
+      title: t('sim.logistics.excavatedTitle', { name: chamber.name }),
+      detail: t('sim.logistics.excavatedDetail', {
+        size: chamber.size.toUpperCase(),
+        slots: chamber.slots.length,
+        s: chamber.slots.length > 1 ? 's' : '',
+        elem: chamber.env.elementalTag.toUpperCase(),
+        stone: stoneYield,
+        clay: clayYield
+      }),
       focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
     }
   );

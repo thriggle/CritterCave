@@ -415,6 +415,101 @@ button.btn-danger {
   color: #ddd3c5;
 }
 
+.dialog-card.outcome-card-success {
+  border-color: rgba(136, 217, 123, 0.58);
+}
+
+.dialog-card.outcome-card-fail {
+  border-color: rgba(242, 141, 73, 0.62);
+}
+
+.dialog-card.outcome-card-return {
+  border-color: rgba(114, 222, 194, 0.58);
+}
+
+.outcome-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.outcome-title-success {
+  color: #a8f09c;
+}
+
+.outcome-title-fail {
+  color: #ffb884;
+}
+
+.outcome-title-return {
+  color: var(--accent-teal);
+}
+
+.outcome-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.outcome-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+}
+
+.outcome-row:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.outcome-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.outcome-values {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  text-align: right;
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.outcome-notion {
+  border-color: rgba(240, 190, 99, 0.55);
+  background: rgba(240, 190, 99, 0.08);
+}
+
+.outcome-notion-title {
+  font-weight: 700;
+  color: #ffe29a;
+  font-size: 13.5px;
+}
+
+.outcome-ended-note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgba(114, 222, 194, 0.12);
+  border: 1px solid rgba(114, 222, 194, 0.35);
+  color: #bffaeb;
+}
+
+.outcome-ended-note.is-retreat {
+  background: rgba(235, 94, 85, 0.14);
+  border-color: rgba(235, 94, 85, 0.42);
+  color: #ffc5c1;
+}
+
 .draft-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -497,6 +592,61 @@ button.btn-danger {
 
 .roster-table th.sorted button.roster-sort-btn {
   color: var(--accent-gold);
+}
+
+.roster-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.roster-table td button.roster-rename-btn {
+  padding: 1px 5px;
+  font-size: 11px;
+  line-height: 1.2;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 4px;
+  opacity: 0.72;
+}
+
+.roster-table td button.roster-rename-btn:hover:not(:disabled),
+.roster-table td button.roster-rename-btn:focus-visible {
+  opacity: 1;
+  color: var(--accent-gold);
+  border-color: rgba(240, 190, 99, 0.45);
+  background: rgba(240, 190, 99, 0.12);
+}
+
+.roster-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.roster-rename-input {
+  width: 170px;
+  max-width: 100%;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: var(--text-main);
+  background: rgba(15, 19, 26, 0.9);
+  border: 1px solid rgba(240, 190, 99, 0.65);
+  border-radius: 4px;
+  outline: none;
+}
+
+.roster-rename-input:focus {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 1px rgba(240, 190, 99, 0.35);
+}
+
+.roster-table td button.roster-rename-action {
+  padding: 2px 6px;
+  font-size: 11px;
 }
 
 .muted {
@@ -1142,7 +1292,7 @@ button.btn-danger {
   #hud-bottom-bar button,
   #inspector-drawer button,
   #dig-tool-banner button,
-  .ui-modal button:not(.roster-sort-btn),
+  .ui-modal button:not(.roster-sort-btn):not(.roster-rename-btn),
   .dialog-card button {
     min-height: 40px;
   }

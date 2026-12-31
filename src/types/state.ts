@@ -1,3 +1,5 @@
+import { t } from '../data/strings';
+
 export interface SaveFile {
   saveVersion: number;
   savedAt: string;
@@ -65,9 +67,24 @@ export const COGNITIVE_DOMAIN_GROUPS: Array<{
   label: string;
   domains: [CognitiveDomain, CognitiveDomain, CognitiveDomain, CognitiveDomain];
 }> = [
-  { label: 'Elemental', domains: ['earth', 'water', 'fire', 'arcane'] },
-  { label: 'Field & Fight', domains: ['wrassling', 'smacking', 'throwing', 'sneaking'] },
-  { label: 'Colony & Care', domains: ['herbology', 'crafting', 'nursing', 'social'] }
+  {
+    get label() {
+      return t('domain.group.elemental');
+    },
+    domains: ['earth', 'water', 'fire', 'arcane']
+  },
+  {
+    get label() {
+      return t('domain.group.fieldAndFight');
+    },
+    domains: ['wrassling', 'smacking', 'throwing', 'sneaking']
+  },
+  {
+    get label() {
+      return t('domain.group.colonyAndCare');
+    },
+    domains: ['herbology', 'crafting', 'nursing', 'social']
+  }
 ];
 
 export type CritterSex = 'male' | 'female';
@@ -97,44 +114,72 @@ export const JOB_DUTY_META: Record<
 > = {
   dig: {
     icon: '⛏',
-    shortLabel: 'Dig',
-    label: 'Excavate & Expand',
+    get shortLabel() {
+      return t('job.duty.dig.short');
+    },
+    get label() {
+      return t('job.duty.dig.label');
+    },
     primaryDomain: 'earth'
   },
   build_craft: {
     icon: '🔨',
-    shortLabel: 'Build',
-    label: 'Build & Craft Gear',
+    get shortLabel() {
+      return t('job.duty.build_craft.short');
+    },
+    get label() {
+      return t('job.duty.build_craft.label');
+    },
     primaryDomain: 'crafting'
   },
   farm: {
     icon: '🍄',
-    shortLabel: 'Farm',
-    label: 'Cultivate Grub Farms',
+    get shortLabel() {
+      return t('job.duty.farm.short');
+    },
+    get label() {
+      return t('job.duty.farm.label');
+    },
     primaryDomain: 'herbology'
   },
   haul_tend: {
     icon: '📦',
-    shortLabel: 'Haul',
-    label: 'Haul, Refuel & Egg Care',
+    get shortLabel() {
+      return t('job.duty.haul_tend.short');
+    },
+    get label() {
+      return t('job.duty.haul_tend.label');
+    },
     primaryDomain: 'nursing'
   },
   forage: {
     icon: '🌿',
-    shortLabel: 'Forage',
-    label: 'Auto-Forage Low Food',
+    get shortLabel() {
+      return t('job.duty.forage.short');
+    },
+    get label() {
+      return t('job.duty.forage.label');
+    },
     primaryDomain: 'herbology'
   },
   study_heal: {
     icon: '🧠',
-    shortLabel: 'Study',
-    label: 'Workshop Study & Healing',
+    get shortLabel() {
+      return t('job.duty.study_heal.short');
+    },
+    get label() {
+      return t('job.duty.study_heal.label');
+    },
     primaryDomain: 'arcane'
   },
   defend: {
     icon: '🛡',
-    shortLabel: 'Defend',
-    label: 'Guard & Repel Raiders',
+    get shortLabel() {
+      return t('job.duty.defend.short');
+    },
+    get label() {
+      return t('job.duty.defend.label');
+    },
     primaryDomain: 'smacking'
   }
 };
@@ -740,6 +785,7 @@ export interface GameEvent {
 }
 
 export interface LogEntryDetails {
+  kind?: 'hatch';
   title?: string;
   detail?: string;
   focusEntity?: {

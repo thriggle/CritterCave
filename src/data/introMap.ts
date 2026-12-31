@@ -1,4 +1,5 @@
 import { IntroLootId, IntroNode } from '../types/state';
+import { t } from './strings';
 
 export interface IntroLootDefinition {
   id: IntroLootId;
@@ -17,66 +18,122 @@ export function getIntroLootPointCost(def: IntroLootDefinition): number {
 export const INTRO_LOOT_CATALOG: Record<IntroLootId, IntroLootDefinition> = {
   extra_eggs: {
     id: 'extra_eggs',
-    name: 'Extra Clutch of Eggs',
-    shortLabel: 'Clutch of Eggs',
+    get name() {
+      return t('intro.loot.extra_eggs.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.extra_eggs.shortLabel');
+    },
     actionCost: 1,
     slotCost: 1,
-    summary: 'Two warm speckled eggs tucked in woven straw.',
-    day1Impact: '+2 Eggs in starter cave (faster future growth, higher food demand once hatched).'
+    get summary() {
+      return t('intro.loot.extra_eggs.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.extra_eggs.day1Impact');
+    }
   },
   trapped_critter: {
     id: 'trapped_critter',
-    name: 'Trapped Adult Critter',
-    shortLabel: 'Trapped Critter',
+    get name() {
+      return t('intro.loot.trapped_critter.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.trapped_critter.shortLabel');
+    },
     actionCost: 2,
     slotCost: 0,
-    summary: 'A panicked tunnel-mate pinned beneath a smoldering roof timber.',
-    day1Impact: 'Walks beside you (0 slots); doubles Day 1 adult labor immediately.'
+    get summary() {
+      return t('intro.loot.trapped_critter.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.trapped_critter.day1Impact');
+    }
   },
   draconic_tablet: {
     id: 'draconic_tablet',
-    name: "Tribe's Draconic Tablet",
-    shortLabel: 'Draconic Tablet',
+    get name() {
+      return t('intro.loot.draconic_tablet.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.draconic_tablet.shortLabel');
+    },
     actionCost: 1,
     slotCost: 2,
-    summary: 'Heavy basalt slab carved with ancient dragon-kin runes.',
-    day1Impact: 'Heavy (2 slots); secures 1 Draconic Tablet ready for future decoding.'
+    get summary() {
+      return t('intro.loot.draconic_tablet.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.draconic_tablet.day1Impact');
+    }
   },
   inscribed_tablet: {
     id: 'inscribed_tablet',
-    name: 'Inscribed Clay Tablet',
-    shortLabel: 'Clay Tablet',
+    get name() {
+      return t('intro.loot.inscribed_tablet.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.inscribed_tablet.shortLabel');
+    },
     actionCost: 1,
     slotCost: 1,
-    summary: 'Kiln-fired wedge-script slab preserving the fallen warren’s hard-won know-how.',
-    day1Impact: 'Compact heirloom (1 slot); carries an extra recorded Fact into the next generation!'
+    get summary() {
+      return t('intro.loot.inscribed_tablet.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.inscribed_tablet.day1Impact');
+    }
   },
   grub_spores: {
     id: 'grub_spores',
-    name: 'Sack of Grub Spores',
-    shortLabel: 'Grub Spores',
+    get name() {
+      return t('intro.loot.grub_spores.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.grub_spores.shortLabel');
+    },
     actionCost: 1,
     slotCost: 1,
-    summary: 'Plump breeding grubs and rich fungal mulch.',
-    day1Impact: '+15 starting Grubs and unlocks Grub Farm immediately on Day 1.'
+    get summary() {
+      return t('intro.loot.grub_spores.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.grub_spores.day1Impact');
+    }
   },
   ember_jar: {
     id: 'ember_jar',
-    name: 'Smoldering Ember Jar',
-    shortLabel: 'Ember Jar',
+    get name() {
+      return t('intro.loot.ember_jar.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.ember_jar.shortLabel');
+    },
     actionCost: 1,
     slotCost: 1,
-    summary: 'Vented clay pot cradling live hearth-coals and dry tinder.',
-    day1Impact: 'Unlocks Fire Pit immediately (+4 dry Wood) without rediscovering fire.'
+    get summary() {
+      return t('intro.loot.ember_jar.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.ember_jar.day1Impact');
+    }
   },
   shiny_trinkets: {
     id: 'shiny_trinkets',
-    name: "Chief's Shiny Trinkets",
-    shortLabel: 'Shiny Trinkets',
+    get name() {
+      return t('intro.loot.shiny_trinkets.name');
+    },
+    get shortLabel() {
+      return t('intro.loot.shiny_trinkets.shortLabel');
+    },
     actionCost: 1,
     slotCost: 1,
-    summary: 'Jangling pouch of hammered copper rings and bright gold scales.',
-    day1Impact: '+6 Copper, +2 Gold, and unlocks Treasure Horde (raises initial Wealth).'
+    get summary() {
+      return t('intro.loot.shiny_trinkets.summary');
+    },
+    get day1Impact() {
+      return t('intro.loot.shiny_trinkets.day1Impact');
+    }
   }
 };
 
@@ -98,8 +155,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
   const nodes: Record<string, IntroNode> = {
     west_gate: {
       id: 'west_gate',
-      name: 'Breached Palisade',
-      description: 'Torches and iron boots pour through the shattered timber gate.',
+      name: t('intro.node.west_gate.name'),
+      description: t('intro.node.west_gate.desc'),
       pos: { x: 130, y: 380 },
       isStart: false,
       isExit: false,
@@ -108,8 +165,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     south_watch: {
       id: 'south_watch',
-      name: 'Burning Watchpost',
-      description: 'Pitch arrows have already set the dry thatch ablaze.',
+      name: t('intro.node.south_watch.name'),
+      description: t('intro.node.south_watch.desc'),
       pos: { x: 260, y: 580 },
       isStart: false,
       isExit: false,
@@ -118,8 +175,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     spore_cellar: {
       id: 'spore_cellar',
-      name: 'Root & Spore Shed',
-      description: 'Damp baskets of grub mulch sit perilously close to the western breach.',
+      name: t('intro.node.spore_cellar.name'),
+      description: t('intro.node.spore_cellar.desc'),
       pos: { x: 290, y: 270 },
       isStart: false,
       isExit: false,
@@ -128,8 +185,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     collapsed_hut: {
       id: 'collapsed_hut',
-      name: 'Collapsed Burrow-Hut',
-      description: 'Muffled squeaks echo from under a cracked roof beam!',
+      name: t('intro.node.collapsed_hut.name'),
+      description: t('intro.node.collapsed_hut.desc'),
       pos: { x: 350, y: 460 },
       isStart: false,
       isExit: false,
@@ -138,8 +195,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     village_hearth: {
       id: 'village_hearth',
-      name: 'Central Tribal Hearth',
-      description: 'You clutch the sacred starter egg as embers swirl through the square.',
+      name: t('intro.node.village_hearth.name'),
+      description: t('intro.node.village_hearth.desc'),
       pos: { x: 500, y: 350 },
       isStart: true,
       isExit: false,
@@ -148,8 +205,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     shrine_alcove: {
       id: 'shrine_alcove',
-      name: 'Elder Stone Shrine',
-      description: 'Smoke curls around the heavy ancestral tablet on its altar.',
+      name: t('intro.node.shrine_alcove.name'),
+      description: t('intro.node.shrine_alcove.desc'),
       pos: { x: 540, y: 540 },
       isStart: false,
       isExit: false,
@@ -158,8 +215,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     hatchery_tent: {
       id: 'hatchery_tent',
-      name: 'Warm Hatchery Dome',
-      description: 'Unattended clutches tremble as distant horns sound.',
+      name: t('intro.node.hatchery_tent.name'),
+      description: t('intro.node.hatchery_tent.desc'),
       pos: { x: 560, y: 185 },
       isStart: false,
       isExit: false,
@@ -168,8 +225,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     chief_den: {
       id: 'chief_den',
-      name: "Chief's Hoard Nook",
-      description: 'Glinting copper and gold spill across the woven rug.',
+      name: t('intro.node.chief_den.name'),
+      description: t('intro.node.chief_den.desc'),
       pos: { x: 745, y: 385 },
       isStart: false,
       isExit: false,
@@ -178,8 +235,8 @@ export function createBurningVillageGraph(): StaticIntroGraph {
     },
     mountain_exit: {
       id: 'mountain_exit',
-      name: 'Flee to the Mountain',
-      description: 'A narrow mossy cleft winds upward into cool mountain shadow and safety.',
+      name: t('intro.node.mountain_exit.name'),
+      description: t('intro.node.mountain_exit.desc'),
       pos: { x: 950, y: 215 },
       isStart: false,
       isExit: true,

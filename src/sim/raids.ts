@@ -13,6 +13,7 @@ import {
   ROCK_FALL_STUN_TICKS
 } from '../data/constants';
 import { getItemCategory, getItemDef, getItemSize, itemHasTag } from '../data/items';
+import { t, tList } from '../data/strings';
 import {
   ActiveRaid,
   Cave,
@@ -107,12 +108,12 @@ function pushHitMarker(
   }
 }
 
-const FACTION_UNIT_NAMES: Record<RaiderFaction, string[]> = {
-  adventurers: ['Sellsword', 'Torchbearer', 'Delver', 'Crossbowman'],
-  bandits: ['Cutpurse', 'Bruiser', 'Footpad', 'Outlaw'],
-  monsters: ['Tunnel Dire-Hound', 'Ravenous Gnasher', 'Cave Stalker', 'Mire Troll'],
-  slavers: ['Net-Runner', 'Cage-Warden', 'Whip-Hand', 'Egg-Snatcher'],
-  villagers: ['Pitchfork Militia', 'Lantern Watch', 'Angry Reeve', 'Woodsman']
+const FACTION_UNIT_NAME_KEYS: Record<RaiderFaction, Parameters<typeof tList>[0]> = {
+  adventurers: 'sim.raids.units.adventurers',
+  bandits: 'sim.raids.units.bandits',
+  monsters: 'sim.raids.units.monsters',
+  slavers: 'sim.raids.units.slavers',
+  villagers: 'sim.raids.units.villagers'
 };
 
 export interface SpawnRaidOptions {
@@ -177,7 +178,7 @@ export function spawnRaid(
   const atkBase = Math.round(6 + threat * 0.06 + state.day * 0.4);
   const armorBase = faction === 'adventurers' ? 2 : faction === 'villagers' ? 0 : 1;
 
-  const names = FACTION_UNIT_NAMES[faction];
+  const names = tList(FACTION_UNIT_NAME_KEYS[faction]);
   const raiders: RaiderUnit[] = [];
   for (let i = 0; i < baseCount; i++) {
     const hp = faction === 'monsters' ? Math.round(hpBase * 1.2) : hpBase;
@@ -205,18 +206,18 @@ export function spawnRaid(
 
   const initialTotalHp = raiders.reduce((sum, r) => sum + r.maxHp, 0);
   const motiveLabel: Record<RaiderMotive, string> = {
-    treasure: 'seeking Treasure',
-    gold_only: 'hunting Gold',
-    exterminate: 'sent to smash Eggs & vermin',
-    food: 'raiding Food stores',
-    eggs: 'stealing unhatched Eggs'
+    treasure: t('sim.raids.motive.treasure'),
+    gold_only: t('sim.raids.motive.gold_only'),
+    exterminate: t('sim.raids.motive.exterminate'),
+    food: t('sim.raids.motive.food'),
+    eggs: t('sim.raids.motive.eggs')
   };
   const factionLabel: Record<RaiderFaction, string> = {
-    adventurers: 'Adventurers',
-    bandits: 'Bandits',
-    monsters: 'Hungry Beasts',
-    slavers: 'Slavers',
-    villagers: 'Angry Villagers'
+    adventurers: t('sim.raids.faction.adventurers'),
+    bandits: t('sim.raids.faction.bandits'),
+    monsters: t('sim.raids.faction.monsters'),
+    slavers: t('sim.raids.faction.slavers'),
+    villagers: t('sim.raids.faction.villagers')
   };
 
   const raidId = nextId(state, 'raid');
@@ -226,7 +227,7 @@ export function spawnRaid(
     sourceWorldNodeId: options.sourceWorldNodeId ?? hostileVillage?.id ?? null,
     faction,
     motive,
-    label: `${factionLabel[faction]} (${motiveLabel[motive]})`,
+    label: t('sim.raids.raidLabel', { faction: factionLabel[faction], motive: motiveLabel[motive] }),
     phase: options.immediate ? 'invading' : 'warning',
     warningTicksRemaining: options.immediate ? 0 : RAID_WARNING_TICKS,
     startTick: state.tick,
@@ -249,16 +250,18 @@ export function spawnRaid(
     state,
     'danger',
     options.immediate
-      ? `RAID! ${raiders.length} ${raid.label} breached the Cave Mouth!`
-      : `WARNING! ${raiders.length} ${raid.label} spotted approaching ${cave.name}! Rally defenders or prepare traps!`,
+      ? t('sim.raids.logImmediate', { count: raiders.length, label: raid.label })
+      : t('sim.raids.logWarning', { count: raiders.length, label: raid.label, cave: cave.name }),
     {
-      title: `Incoming Raid: ${factionLabel[faction]}`,
-      detail: `Count: ${raiders.length} • Motive: ${motiveLabel[motive]}\n${
-        options.immediate
-          ? 'They are entering the warren right now!'
-          : `Arrives in ~${Math.round(RAID_WARNING_TICKS / 10)}s at 1x speed.`
-      }`,
-      focusEntity: { type: 'surface', id: 'SURFACE', label: 'Cave Mouth' }
+      title: t('sim.raids.incomingTitle', { faction: factionLabel[faction] }),
+      detail: t('sim.raids.incomingDetail', {
+        count: raiders.length,
+        motive: motiveLabel[motive],
+        timing: options.immediate
+          ? t('sim.raids.timingImmediate')
+          : t('sim.raids.timingWarning', { seconds: Math.round(RAID_WARNING_TICKS / 10) })
+      }),
+      focusEntity: { type: 'surface', id: 'SURFACE', label: t('common.caveMouth') }
     }
   );
   return raid;
@@ -279,10 +282,10 @@ export function rallyDefenders(
   caveId = state.activeCaveId
 ): { ok: true; ralliedCount: number } | { ok: false; error: string } {
   const cave = state.caves[caveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const raid = getActiveRaidForCave(state, caveId);
   const entryId = getRaidEntryChamberId(cave);
-  if (!entryId) return { ok: false, error: 'No excavated chamber to defend.' };
+  if (!entryId) return { ok: false, error: t('sim.raids.errorNoExcavated') };
 
   // Target the deepest chamber raiders currently occupy, or the entrance during warning
   let rallyChamberId = entryId;
@@ -316,12 +319,16 @@ export function rallyDefenders(
   }
 
   if (ralliedCount === 0) {
-    return { ok: false, error: 'No healthy adult defenders available (check Defend duty toggles).' };
+    return { ok: false, error: t('sim.raids.errorNoDefenders') };
   }
   addLog(
     state,
     'warning',
-    `Rallied ${ralliedCount} defender${ralliedCount === 1 ? '' : 's'} to ${cave.chambers[rallyChamberId]?.name ?? 'the chokepoint'}!`
+    t('sim.raids.logRallied', {
+      count: ralliedCount,
+      s: ralliedCount === 1 ? '' : 's',
+      target: cave.chambers[rallyChamberId]?.name ?? t('sim.raids.fallbackChokepoint')
+    })
   );
   return { ok: true, ralliedCount };
 }
@@ -346,20 +353,20 @@ export function getRaidParleyOptions(state: GameState, raid: ActiveRaid): Parley
   return [
     {
       id: 'pay_treasure',
-      label: 'Offer Shiny Tribute (3 Treasure)',
-      costSummary: `Have ${treasureTotal} [Treasure]`,
+      label: t('sim.raids.parley.treasureLabel'),
+      costSummary: t('sim.raids.parley.treasureCost', { count: treasureTotal }),
       available: treasureTotal >= 3
     },
     {
       id: 'pay_food',
-      label: 'Offer Peace Feast (6 Food)',
-      costSummary: `Have ${foodTotal} Food`,
+      label: t('sim.raids.parley.foodLabel'),
+      costSummary: t('sim.raids.parley.foodCost', { count: foodTotal }),
       available: foodTotal >= 6
     },
     {
       id: 'intimidate',
-      label: 'Bluff & Threaten (Rep ≥ 12)',
-      costSummary: `Cave Rep ${cave.metrics.reputation} / 12`,
+      label: t('sim.raids.parley.intimidateLabel'),
+      costSummary: t('sim.raids.parley.intimidateCost', { rep: cave.metrics.reputation }),
       available: hasHighRep
     }
   ];
@@ -392,17 +399,17 @@ export function parleyWithRaid(
   optionId: ParleyOption['id']
 ): { ok: true } | { ok: false; error: string } {
   const raid = state.raids?.[raidId];
-  if (!raid) return { ok: false, error: 'Raid is no longer active.' };
+  if (!raid) return { ok: false, error: t('sim.raids.errorRaidInactive') };
   if (!state.progression.facts.includes('crude_language')) {
-    return { ok: false, error: 'Requires discovering Crude Outsider Tongue first.' };
+    return { ok: false, error: t('sim.raids.errorCrudeLanguage') };
   }
   const cave = state.caves[raid.caveId];
-  if (!cave) return { ok: false, error: 'Cave not found.' };
+  if (!cave) return { ok: false, error: t('sim.common.caveNotFound') };
 
   const opts = getRaidParleyOptions(state, raid);
   const chosen = opts.find((o) => o.id === optionId);
   if (!chosen || !chosen.available) {
-    return { ok: false, error: 'Parley option is unavailable.' };
+    return { ok: false, error: t('sim.raids.errorParleyUnavailable') };
   }
 
   if (optionId === 'pay_treasure') {
@@ -417,7 +424,7 @@ export function parleyWithRaid(
     addLog(
       state,
       'good',
-      `Parley succeeded! Speaking crude tongue, your tribe turned back the ${raid.label} before they entered!`
+      t('sim.raids.logParleyWarning', { label: raid.label })
     );
   } else {
     raid.phase = 'retreating';
@@ -429,7 +436,7 @@ export function parleyWithRaid(
     addLog(
       state,
       'good',
-      `Parley struck! The ${raid.label} accepted terms and are withdrawing to the surface!`
+      t('sim.raids.logParleyInvading', { label: raid.label })
     );
   }
 
@@ -547,7 +554,7 @@ function executeRaiderLootOrSmash(
       if (raider.stolenEggIds.length >= 1) break;
       raider.stolenEggIds.push(egg.id);
       delete state.eggs[egg.id];
-      pushHitMarker(state, raid, chamberId, 'Egg Stolen!', '#ff8fa3');
+      pushHitMarker(state, raid, chamberId, t('sim.raids.hitEggStolen'), '#ff8fa3');
     }
     if (raid.faction === 'slavers') {
       tryStealCategory((id) => getItemCategory(id) === 'treasure');
@@ -557,8 +564,8 @@ function executeRaiderLootOrSmash(
       if (egg.caveId !== cave.id || egg.chamberId !== chamberId) continue;
       delete state.eggs[egg.id];
       raid.smashedEggs += 1;
-      pushHitMarker(state, raid, chamberId, 'Egg Smashed!', '#ff595e');
-      addLog(state, 'danger', `${raider.name} smashed an unhatched egg in ${ch.name}!`);
+      pushHitMarker(state, raid, chamberId, t('sim.raids.hitEggSmashed'), '#ff595e');
+      addLog(state, 'danger', t('sim.raids.logEggSmashed', { raider: raider.name, chamber: ch.name }));
     }
     tryStealCategory((id) => getItemCategory(id) === 'treasure');
   }
@@ -596,13 +603,13 @@ function triggerTunnelTraps(
       const dmg = Math.round(16 * vuln(leadRaider));
       leadRaider.hp = Math.max(0, leadRaider.hp - dmg);
       leadRaider.stunTicks = Math.max(leadRaider.stunTicks, PIT_TRAP_DELAY_TICKS);
-      pushHitMarker(state, raid, toNodeId, `PIT -${dmg}`, '#ff9f43');
-      addLog(state, 'good', `${trapName} dropped ${leadRaider.name} (-${dmg} HP & slowed)!`);
+      pushHitMarker(state, raid, toNodeId, t('sim.raids.hitPit', { dmg }), '#ff9f43');
+      addLog(state, 'good', t('sim.raids.logPit', { trap: trapName, raider: leadRaider.name, dmg }));
     } else if (trap === 'weapon_trap') {
       const dmg = Math.max(1, Math.round(26 * vuln(leadRaider) - Math.floor(leadRaider.armor * 0.5)));
       leadRaider.hp = Math.max(0, leadRaider.hp - dmg);
-      pushHitMarker(state, raid, toNodeId, `SPEAR -${dmg}`, '#ff6b6b');
-      addLog(state, 'good', `${trapName} skewered ${leadRaider.name} (-${dmg} HP)!`);
+      pushHitMarker(state, raid, toNodeId, t('sim.raids.hitSpear', { dmg }), '#ff6b6b');
+      addLog(state, 'good', t('sim.raids.logSpear', { trap: trapName, raider: leadRaider.name, dmg }));
     } else if (trap === 'rock_fall_trap') {
       let total = 0;
       for (const r of raid.raiders) {
@@ -612,16 +619,16 @@ function triggerTunnelTraps(
         r.stunTicks = Math.max(r.stunTicks, ROCK_FALL_STUN_TICKS);
         total += dmg;
       }
-      pushHitMarker(state, raid, toNodeId, `ROCKFALL -${total}`, '#f0be63');
-      addLog(state, 'good', `${trapName} slammed the entire raiding squad (-${total} total HP & stunned)!`);
+      pushHitMarker(state, raid, toNodeId, t('sim.raids.hitRockfall', { dmg: total }), '#f0be63');
+      addLog(state, 'good', t('sim.raids.logRockfall', { trap: trapName, dmg: total }));
     } else if (trap === 'net_trap') {
       for (const r of raid.raiders) {
         if (r.hp <= 0) continue;
         r.nettedTicks = Math.max(r.nettedTicks, NET_TRAP_DURATION_TICKS);
         r.stunTicks = Math.max(r.stunTicks, 55);
       }
-      pushHitMarker(state, raid, toNodeId, `NETTED! +35% DMG`, '#72dec2');
-      addLog(state, 'good', `${trapName} entangled the raiders (+35% damage taken)!`);
+      pushHitMarker(state, raid, toNodeId, t('sim.raids.hitNetted'), '#72dec2');
+      addLog(state, 'good', t('sim.raids.logNetted', { trap: trapName }));
     }
   }
   raid.raidersDefeated = raid.raiders.filter((r) => r.hp <= 0).length;
@@ -675,7 +682,7 @@ export function stepActiveRaids(state: GameState): void {
       addLog(
         state,
         'warning',
-        `Tall-folk scouts spotted rising smoke near ${cave.name}! Your warren's location is now revealed to outsiders.`
+        t('sim.raids.logRevealed', { cave: cave.name })
       );
     }
 
@@ -707,7 +714,7 @@ export function stepActiveRaids(state: GameState): void {
       raid.warningTicksRemaining -= 1;
       if (raid.warningTicksRemaining <= 0) {
         raid.phase = 'invading';
-        addLog(state, 'danger', `BREACH! ${raid.label} entered ${cave.name}'s Cave Mouth!`);
+        addLog(state, 'danger', t('sim.raids.logBreach', { label: raid.label, cave: cave.name }));
       }
       continue;
     }
@@ -741,8 +748,8 @@ export function stepActiveRaids(state: GameState): void {
         state,
         quotaMet ? 'warning' : 'good',
         quotaMet
-          ? `${raid.label} grabbed enough spoils and are fleeing toward the Cave Mouth!`
-          : `${raid.label} broke morale and are retreating toward the Cave Mouth!`
+          ? t('sim.raids.logRetreatQuota', { label: raid.label })
+          : t('sim.raids.logRetreatMorale', { label: raid.label })
       );
       for (const r of livingRaiders) {
         r.location.pathQueue = findShortestPath(cave, r.location.nodeId, 'SURFACE') ?? [];
@@ -862,7 +869,7 @@ export function stepActiveRaids(state: GameState): void {
 
         if (targetRaider.hp <= 0) {
           handleDeadRaiderDrops(state, cave, raid, targetRaider);
-          addLog(state, 'good', `${def.name} knocked out ${targetRaider.name}!`);
+          addLog(state, 'good', t('sim.raids.logDefenderKo', { defender: def.name, raider: targetRaider.name }));
         } else if (targetRaider.location.nodeId === def.location.chamberId && targetRaider.stunTicks <= 0) {
           // Melee counter-blow from raider (ranged defenders shooting from 1 hop away avoid counter-hits!)
           const cArmor = getCritterArmor(def);
@@ -870,7 +877,7 @@ export function stepActiveRaids(state: GameState): void {
           def.needs.health = Math.max(0, def.needs.health - incoming);
           pushHitMarker(state, raid, def.location.chamberId, `-${incoming}`, '#ff6b6b');
           if (def.needs.health <= 0) {
-            addLog(state, 'danger', `${def.name} fell defending ${cave.name} against ${targetRaider.name}!`);
+            addLog(state, 'danger', t('sim.raids.logDefenderFell', { defender: def.name, cave: cave.name, raider: targetRaider.name }));
           }
         }
       }
@@ -888,7 +895,11 @@ export function stepActiveRaids(state: GameState): void {
         addLog(
           state,
           'good',
-          `Victory! ${cave.name} repelled the ${raid.label} (${raid.raidersDefeated} defeated)!`
+          t('sim.raids.logVictory', {
+            cave: cave.name,
+            label: raid.label,
+            defeated: raid.raidersDefeated
+          })
         );
         const survivor = Object.values(state.critters).find(
           (c) => c.caveId === cave.id && c.needs.health > 0 && c.role !== 'hatchling'
@@ -899,7 +910,7 @@ export function stepActiveRaids(state: GameState): void {
             survivor,
             'smacking',
             'raid_repelled',
-            `Repelled ${raid.label} in ${cave.name}.`
+            t('sim.raids.witnessRepelled', { label: raid.label, cave: cave.name })
           );
           trySparkNotionFromObservation(state, survivor, 'raid_repelled');
         }
@@ -908,7 +919,10 @@ export function stepActiveRaids(state: GameState): void {
         addLog(
           state,
           'warning',
-          `${raid.label} withdrew to the surface${escapedLoot > 0 ? ' carrying stolen spoils' : ''}. Tunnel traps reset automatically!`
+          t('sim.raids.logWithdrew', {
+            label: raid.label,
+            spoils: escapedLoot > 0 ? t('sim.raids.withdrewSpoils') : ''
+          })
         );
       }
       // Reset defenders back to idle cleanly
@@ -931,7 +945,7 @@ export function triggerForcedRaidForDev(
   options: SpawnRaidOptions = {}
 ): { ok: true; raidId: string } | { ok: false; error: string } {
   const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   cave.revealedToOutsiders = true;
   const raid = spawnRaid(state, cave, { ...options, immediate: options.immediate ?? false });
   return { ok: true, raidId: raid.id };

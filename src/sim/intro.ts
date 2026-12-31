@@ -11,6 +11,7 @@ import {
   INTRO_LOOT_CATALOG
 } from '../data/introMap';
 import { BASELINE_DAY1_FACTS } from '../data/progression';
+import { t } from '../data/strings';
 import {
   Cave,
   GameState,
@@ -111,8 +112,7 @@ export function startBurningVillageIntro(baseState: GameState): GameState {
     rescuedCritters: 0,
     singeDamage: 0,
     emergencyEscaped: false,
-    statusMessage:
-      'Raiders have torched the outer palisade! Grab what your tribe needs and flee to the mountain.',
+    statusMessage: t('sim.intro.villageStatus'),
     fireFrontierNodeIds: [],
     burnedNodeIds: [...graph.initialFireNodeIds],
     enemyDistance: DEFAULT_INTRO_MAX_TURNS,
@@ -155,8 +155,8 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
 
   nodes['SURFACE'] = {
     id: 'SURFACE',
-    name: 'Escape Cave Mouth',
-    description: 'Slip past the collapsing ridge to found a new sanctuary elsewhere on the mountain!',
+    name: t('sim.intro.fallenExitName'),
+    description: t('sim.intro.fallenExitDesc'),
     pos: { ...fallenCave.surfacePos },
     isStart: false,
     isExit: true,
@@ -168,7 +168,7 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
     nodes[ch.id] = {
       id: ch.id,
       name: ch.name,
-      description: 'Echoing dust and falling gravel shake this abandoned chamber.',
+      description: t('sim.intro.fallenChamberDesc'),
       pos: { ...ch.pos },
       isStart: false,
       isExit: false,
@@ -266,8 +266,8 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
     const extraNodes: IntroNode[] = [
       {
         id: 'collapse_deep',
-        name: 'Collapsing Lower Shaft',
-        description: 'Cracking bedrock groans beneath the old hollow!',
+        name: t('sim.intro.collapseDeepName'),
+        description: t('sim.intro.collapseDeepDesc'),
         pos: { x: 560, y: 510 },
         isStart: false,
         isExit: false,
@@ -276,8 +276,8 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
       },
       {
         id: 'rubble_nook',
-        name: 'Dusty Cache Alcove',
-        description: 'Scraps from the old warren lie half-buried in scree.',
+        name: t('sim.intro.rubbleNookName'),
+        description: t('sim.intro.rubbleNookDesc'),
         pos: { x: 485, y: 375 },
         isStart: true,
         isExit: false,
@@ -286,8 +286,8 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
       },
       {
         id: 'upper_ledge',
-        name: 'Cracked Chimney Ledge',
-        description: 'Daylight glimmers just beyond the shifting boulders.',
+        name: t('sim.intro.upperLedgeName'),
+        description: t('sim.intro.upperLedgeDesc'),
         pos: { x: 325, y: 215 },
         isStart: false,
         isExit: false,
@@ -348,7 +348,7 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
     rescuedCritters: 0,
     singeDamage: 0,
     emergencyEscaped: false,
-    statusMessage: `From the shadows of ${fallenCave.name}, a lone Shaman emerges clutching one hidden egg as the roof begins to cave in!`,
+    statusMessage: t('sim.intro.fallenStatus', { cave: fallenCave.name }),
     fireFrontierNodeIds: [],
     burnedNodeIds: initialBurned,
     enemyDistance: DEFAULT_INTRO_MAX_TURNS,
@@ -384,7 +384,7 @@ export function startQuickStartDay1(
   if (points > DEFAULT_INTRO_QUICKSTART_POINTS) {
     return {
       ok: false,
-      error: `Selected items require ${points} points (limit is ${DEFAULT_INTRO_QUICKSTART_POINTS}).`
+      error: t('sim.intro.errorPointsLimit', { points, limit: DEFAULT_INTRO_QUICKSTART_POINTS })
     };
   }
 
@@ -503,7 +503,10 @@ export function performIntroMove(state: GameState, targetNodeId: string): GameSt
     return completeIntroToDay1(state, true);
   }
 
-  intro.statusMessage = `Moved to ${targetNode.name} (${intro.maxTurns - intro.turn} turns left before cutoff).`;
+  intro.statusMessage = t('sim.intro.movedStatus', {
+    name: targetNode.name,
+    left: intro.maxTurns - intro.turn
+  });
   return state;
 }
 
@@ -549,7 +552,7 @@ export function beginIntroMove(state: GameState, targetNodeId: string): GameStat
   const targetNode = intro.nodes[targetNodeId];
   intro.movingToNodeId = targetNodeId;
   intro.travelProgress = 0;
-  intro.statusMessage = `Moving to ${targetNode.name}...`;
+  intro.statusMessage = t('sim.intro.movingStatus', { name: targetNode.name });
   return state;
 }
 
@@ -576,17 +579,20 @@ export function canGrabCurrentIntroLoot(
   intro: IntroState
 ): { ok: true; lootId: IntroLootId } | { ok: false; reason: string } {
   if (intro.movingToNodeId) {
-    return { ok: false, reason: 'Moving along path...' };
+    return { ok: false, reason: t('sim.intro.grabMoving') };
   }
   const node = intro.nodes[intro.playerNodeId];
   if (!node || !node.loot || node.lootClaimed) {
-    return { ok: false, reason: 'Nothing left to salvage here.' };
+    return { ok: false, reason: t('sim.intro.grabEmpty') };
   }
   const def = INTRO_LOOT_CATALOG[node.loot];
   if (intro.usedSlots + def.slotCost > intro.carryCapacity) {
     return {
       ok: false,
-      reason: `Needs ${def.slotCost} slot(s), only ${intro.carryCapacity - intro.usedSlots} free.`
+      reason: t('sim.intro.grabNoSlots', {
+        needed: def.slotCost,
+        free: intro.carryCapacity - intro.usedSlots
+      })
     };
   }
   return { ok: true, lootId: node.loot };
@@ -622,6 +628,9 @@ export function performIntroGrab(state: GameState): GameState {
     }
   }
 
-  intro.statusMessage = `Grabbed ${def.name}! (${intro.maxTurns - intro.turn} turns left).`;
+  intro.statusMessage = t('sim.intro.grabbedStatus', {
+    name: def.name,
+    left: intro.maxTurns - intro.turn
+  });
   return state;
 }
