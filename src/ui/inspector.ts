@@ -1,5 +1,5 @@
 import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../data/components';
-import { TICKS_PER_DAY } from '../data/constants';
+import { TICKS_PER_DAY, CLAYWORKS_INSCRIBE_COST, MAX_TRAPS_PER_TUNNEL } from '../data/constants';
 import { INTRO_LOOT_CATALOG } from '../data/introMap';
 import { getItemCategory, getItemDef, ItemDefinition } from '../data/items';
 import { FACT_CATALOG, NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
@@ -9,6 +9,7 @@ import { canGrabCurrentIntroLoot, canMoveIntroNode, getIntroNeighbors } from '..
 import { calculateCaveFoodReserve, ensureCritterJobDuties } from '../sim/jobs';
 import {
   canCollapseTunnel,
+  countTunnelTraps,
   getChamberCollapseStatus,
   getCraftableItemsForComponent
 } from '../sim/logistics';
@@ -57,7 +58,8 @@ const BUILDABLE_COMPONENTS: ComponentType[] = [
   'grub_farm',
   'fire_pit',
   'treasure_horde',
-  'armory'
+  'armory',
+  'clayworks'
 ];
 
 function formatCostIngredientsHtml(
@@ -731,6 +733,48 @@ function renderChamberInspector(
           extraHtml += renderSlotCraftingBenchHtml(state, cave, chamber, slot);
         }
 
+        if (slot.component === 'clayworks') {
+          extraHtml += renderSlotCraftingBenchHtml(state, cave, chamber, slot);
+          const inscribed = cave.inscribedTablets ?? [];
+          const inscrFactIds = new Set(inscribed.map((t) => t.factId));
+          const inscribableFacts = state.progression.facts.filter(
+            (fid) => !inscrFactIds.has(fid) && fid !== 'written_records'
+          );
+          if (slot.inscribingFactId) {
+            const pct = Math.min(100, Math.floor(slot.inscribeProgress ?? 0));
+            const factName = FACT_CATALOG[slot.inscribingFactId]?.name ?? slot.inscribingFactId;
+            extraHtml += `
+              <div style="padding:6px 8px;border-radius:7px;background:rgba(114,222,194,0.1);border:1px solid rgba(114,222,194,0.35);margin:6px 0;display:flex;flex-direction:column;gap:4px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
+                  <strong>📜 Inscribing: ${factName}</strong>
+                  <span class="badge badge-pos">${pct}%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="background:#72dec2;width:${pct}%"></div></div>
+                <button data-action="cancel-clay-inscribe" data-chamber-id="${chamber.id}" data-slot-index="${slot.index}" style="align-self:flex-start;padding:2px 7px;font-size:10.5px;">Cancel</button>
+              </div>
+            `;
+          } else {
+            const costStr = Object.entries(CLAYWORKS_INSCRIBE_COST)
+              .map(([m, q]) => `${q} ${getItemDef(m)?.name ?? m}`)
+              .join(', ');
+            const optionsHtml = inscribableFacts
+              .slice(0, 6)
+              .map(
+                (fid) =>
+                  `<button data-action="inscribe-clay-tablet" data-chamber-id="${chamber.id}" data-slot-index="${slot.index}" data-fact-id="${fid}" style="font-size:10.5px;padding:2px 6px;">📜 ${FACT_CATALOG[fid]?.name ?? fid}</button>`
+              )
+              .join('');
+            extraHtml += `
+              <div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+                <div class="small-note"><strong>Inscribe Cuneiform Tablet</strong> (${costStr}) — heirloom Fact record (${inscribed.length} stored):</div>
+                <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
+                  ${optionsHtml || '<span class="small-note">All known Facts are already inscribed!</span>'}
+                </div>
+              </div>
+            `;
+          }
+        }
+
         if (slot.component === 'egg_nest') {
           const slotNestedCount = eggsHere.filter((e) => e.nestedSlotIndex === slot.index).length;
           const autoOn = slot.autoGatherEggs !== false;
@@ -1071,19 +1115,27 @@ function renderCritterInspector(state: GameState, cave: Cave, critter: Critter):
         ? `<div class="small-note">Post-lay recovery: ${(critter.postLayCooldownTicks / TICKS_PER_DAY).toFixed(1)}d remaining</div>`
         : '';
 
-  const breedingToggleHtml =
-    knowsBroodDiscipline && critter.role !== 'hatchling'
-      ? `
+  const breedingToggleTitle =
+    critter.role === 'hatchling'
+      ? critter.allowBreeding
+        ? 'Juveniles cannot breed yet — click to pause courtship upon maturing'
+        : 'Juveniles cannot breed yet — courtship will remain paused upon maturing'
+      : critter.allowBreeding
+        ? 'Courtship allowed — click to pause'
+        : 'Courtship paused — click to allow';
+  const breedingToggleHtml = knowsBroodDiscipline
+    ? `
         <button
           data-action="toggle-critter-breeding"
           data-critter-id="${critter.id}"
           class="${critter.allowBreeding ? 'btn-active' : ''}"
           style="align-self:flex-start;font-size:11px;padding:3px 8px;margin-top:2px;"
+          title="${breedingToggleTitle}"
         >
           ${critter.allowBreeding ? '✓ Courtship Allowed' : '✗ Courtship Paused'}
         </button>
       `
-      : '';
+    : '';
 
   const apprenticeHtml =
     critter.role === 'worker' && (critter.apprenticeshipProgress > 0 || giftedCheck.gifted)
@@ -1403,6 +1455,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
   const fromName = conn.fromId === 'SURFACE' ? 'Cave Mouth' : cave.chambers[conn.fromId]?.name;
   const toName = conn.toId === 'SURFACE' ? 'Cave Mouth' : cave.chambers[conn.toId]?.name;
   const isSurfaceConn = conn.fromId === 'SURFACE' || conn.toId === 'SURFACE';
+  const trapCount = countTunnelTraps(conn.enhancements);
 
   const enhancementIds = Object.keys(ENHANCEMENT_CATALOG) as EnhancementType[];
   const enhancementOptionsHtml = enhancementIds
@@ -1410,6 +1463,8 @@ function renderConnectionInspector(state: GameState, connId: string): string {
     .map((enhId) => {
       const def = ENHANCEMENT_CATALOG[enhId];
       const installed = conn.enhancements.includes(enhId);
+      const isTrap = enhId !== 'ladder' && enhId !== 'disguised_entrance';
+      const trapCapHit = isTrap && !installed && trapCount >= MAX_TRAPS_PER_TUNNEL;
       const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
       const ingredientStates = Object.entries(def.cost)
         .filter(([, req]) => req > 0)
@@ -1425,15 +1480,17 @@ function renderConnectionInspector(state: GameState, connId: string): string {
       return `
         <div class="build-option">
           <div class="build-option-info">
-            <span class="build-option-name">${def.name}</span>
+            <span class="build-option-name">${def.name}${isTrap ? ' <span class="muted">(Trap)</span>' : ''}</span>
             <span class="build-option-cost">${def.description}</span>
             <span class="build-option-cost">
               ${
                 installed
-                  ? '✓ Installed'
-                  : unlocked
-                    ? `Cost: ${costHtml || 'Free'}`
-                    : `🔒 Requires ${reqFactName}`
+                  ? '✓ Installed (Reusable)'
+                  : trapCapHit
+                    ? `Trap limit reached (${trapCount}/${MAX_TRAPS_PER_TUNNEL})`
+                    : unlocked
+                      ? `Cost: ${costHtml || 'Free'}`
+                      : `🔒 Requires ${reqFactName}`
               }
             </span>
           </div>
@@ -1441,7 +1498,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
             data-action="install-connection-enhancement"
             data-connection-id="${conn.id}"
             data-enhancement="${enhId}"
-            ${installed || !unlocked || !canAfford ? 'disabled' : ''}
+            ${installed || trapCapHit || !unlocked || !canAfford ? 'disabled' : ''}
           >
             ${installed ? 'Built' : 'Install'}
           </button>

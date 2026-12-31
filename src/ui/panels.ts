@@ -1,5 +1,6 @@
-import { DEFAULT_MAX_NOTIONS, NOTION_TRANSFER_TICKS } from '../data/constants';
+import { DEFAULT_MAX_NOTIONS, NOTION_TRANSFER_TICKS, TICKS_PER_DAY } from '../data/constants';
 import { INCUBATION_RULE_DEFS, IncubationRuleDef } from '../data/incubation';
+import { getItemDef } from '../data/items';
 import { FACT_CATALOG, NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
 import { getVisualSpec } from '../data/visuals';
 import {
@@ -7,15 +8,232 @@ import {
   calculateCaveFoodReserve,
   ensureCritterJobDuties
 } from '../sim/jobs';
-import { isMentallyGifted } from '../sim/stats';
 import {
+  ALL_MISSION_TYPES,
+  isMissionTypeUnlocked,
+  MISSION_TYPE_META
+} from '../sim/missions';
+import {
+  getEffectiveDomainSkill,
+  getEquippedItemIds,
+  isMentallyGifted
+} from '../sim/stats';
+import {
+  ALL_COGNITIVE_DOMAINS,
   ALL_FORAGE_CATEGORIES,
   ALL_JOB_DUTIES,
+  COGNITIVE_DOMAIN_GROUPS,
+  CognitiveDomain,
+  Critter,
+  CritterEquipment,
   GameState,
-  JOB_DUTY_META
+  JOB_DUTY_META,
+  MissionType
 } from '../types/state';
 
+export interface MissionBoardSelection {
+  type: MissionType;
+  targetNodeId: string;
+  squadIds: string[];
+}
+
 export type ActiveBottomModal = 'none' | 'mind' | 'missions' | 'roster' | 'log';
+
+export type RosterDomainSortColumn = `domain:${CognitiveDomain}`;
+
+export type RosterSortColumn =
+  | 'name'
+  | 'role'
+  | 'age'
+  | 'size'
+  | 'mode'
+  | 'duties'
+  | 'courtship'
+  | 'equipment'
+  | 'activity'
+  | 'hunger'
+  | 'energy'
+  | 'health'
+  | RosterDomainSortColumn;
+
+export type RosterSortDirection = 'asc' | 'desc';
+
+export interface RosterSortState {
+  column: RosterSortColumn;
+  direction: RosterSortDirection;
+}
+
+export interface RosterColumnPrefs {
+  visibleDomains: CognitiveDomain[];
+  pickerOpen: boolean;
+}
+
+export const DEFAULT_ROSTER_SORT: RosterSortState = {
+  column: 'hunger',
+  direction: 'asc'
+};
+
+export const DEFAULT_ROSTER_COLUMN_PREFS: RosterColumnPrefs = {
+  visibleDomains: [],
+  pickerOpen: false
+};
+
+type BaseRosterSortColumn = Exclude<RosterSortColumn, RosterDomainSortColumn>;
+
+const DEFAULT_ROSTER_SORT_DIRECTION: Record<BaseRosterSortColumn, RosterSortDirection> = {
+  name: 'asc',
+  role: 'asc',
+  age: 'desc',
+  size: 'desc',
+  mode: 'asc',
+  duties: 'desc',
+  courtship: 'desc',
+  equipment: 'desc',
+  activity: 'asc',
+  hunger: 'asc',
+  energy: 'asc',
+  health: 'asc'
+};
+
+const EQUIP_SLOT_LABELS: Array<[keyof CritterEquipment, string]> = [
+  ['head', 'Head'],
+  ['body', 'Body'],
+  ['mainHand', 'Main Hand'],
+  ['offHand', 'Off Hand']
+];
+
+function formatDomainLabel(domain: CognitiveDomain): string {
+  return domain.charAt(0).toUpperCase() + domain.slice(1);
+}
+
+export function isCognitiveDomain(value: string | undefined): value is CognitiveDomain {
+  return value !== undefined && ALL_COGNITIVE_DOMAINS.includes(value as CognitiveDomain);
+}
+
+export function toggleRosterDomainColumn(
+  prefs: RosterColumnPrefs,
+  domain: CognitiveDomain
+): RosterColumnPrefs {
+  const nextSet = new Set(prefs.visibleDomains);
+  if (nextSet.has(domain)) nextSet.delete(domain);
+  else nextSet.add(domain);
+  return {
+    ...prefs,
+    visibleDomains: ALL_COGNITIVE_DOMAINS.filter((d) => nextSet.has(d))
+  };
+}
+
+export function isRosterSortColumn(value: string | undefined): value is RosterSortColumn {
+  if (!value) return false;
+  if (Object.prototype.hasOwnProperty.call(DEFAULT_ROSTER_SORT_DIRECTION, value)) {
+    return true;
+  }
+  if (value.startsWith('domain:')) {
+    return isCognitiveDomain(value.slice('domain:'.length));
+  }
+  return false;
+}
+
+export function toggleRosterSort(
+  current: RosterSortState,
+  column: RosterSortColumn
+): RosterSortState {
+  if (current.column === column) {
+    return {
+      column,
+      direction: current.direction === 'asc' ? 'desc' : 'asc'
+    };
+  }
+  const defaultDirection: RosterSortDirection = column.startsWith('domain:')
+    ? 'desc'
+    : DEFAULT_ROSTER_SORT_DIRECTION[column as BaseRosterSortColumn];
+  return {
+    column,
+    direction: defaultDirection
+  };
+}
+
+function compareCrittersForRoster(
+  a: Critter,
+  b: Critter,
+  sort: RosterSortState
+): number {
+  const dir = sort.direction === 'asc' ? 1 : -1;
+  let cmp = 0;
+
+  switch (sort.column) {
+    case 'name':
+      cmp = a.name.localeCompare(b.name) * dir;
+      break;
+    case 'role':
+      cmp = (a.role.localeCompare(b.role) || a.archetype.localeCompare(b.archetype)) * dir;
+      break;
+    case 'age':
+      // Larger birthTick = younger; smaller birthTick = older
+      cmp = (b.birthTick - a.birthTick) * dir;
+      break;
+    case 'size':
+      cmp = (a.size - b.size) * dir;
+      break;
+    case 'mode': {
+      const aHatch = a.role === 'hatchling';
+      const bHatch = b.role === 'hatchling';
+      if (aHatch !== bHatch) return aHatch ? 1 : -1;
+      if (aHatch && bHatch) {
+        cmp = (a.growthProgress - b.growthProgress) * dir;
+      } else {
+        cmp = (Number(a.assignment.pinned) - Number(b.assignment.pinned)) * dir;
+      }
+      break;
+    }
+    case 'duties': {
+      const aHatch = a.role === 'hatchling';
+      const bHatch = b.role === 'hatchling';
+      if (aHatch !== bHatch) return aHatch ? 1 : -1;
+      if (!aHatch && !bHatch) {
+        const aDuties = ensureCritterJobDuties(a);
+        const bDuties = ensureCritterJobDuties(b);
+        const aCount = ALL_JOB_DUTIES.filter((d) => aDuties[d] !== false).length;
+        const bCount = ALL_JOB_DUTIES.filter((d) => bDuties[d] !== false).length;
+        cmp = (aCount - bCount) * dir;
+      }
+      break;
+    }
+    case 'courtship': {
+      cmp = (Number(a.allowBreeding) - Number(b.allowBreeding)) * dir;
+      break;
+    }
+    case 'equipment': {
+      const aNames = getEquippedItemIds(a).map((id) => getItemDef(id)?.name ?? id);
+      const bNames = getEquippedItemIds(b).map((id) => getItemDef(id)?.name ?? id);
+      cmp =
+        (aNames.length - bNames.length) * dir ||
+        aNames.join(', ').localeCompare(bNames.join(', ')) * dir;
+      break;
+    }
+    case 'activity':
+      cmp = a.activity.replace('_', ' ').localeCompare(b.activity.replace('_', ' ')) * dir;
+      break;
+    case 'hunger':
+      cmp = (a.needs.hunger - b.needs.hunger) * dir;
+      break;
+    case 'energy':
+      cmp = (a.needs.energy - b.needs.energy) * dir;
+      break;
+    case 'health':
+      cmp = (a.needs.health - b.needs.health) * dir;
+      break;
+    default:
+      if (sort.column.startsWith('domain:')) {
+        const dom = sort.column.slice('domain:'.length) as CognitiveDomain;
+        cmp = (getEffectiveDomainSkill(a, dom) - getEffectiveDomainSkill(b, dom)) * dir;
+      }
+      break;
+  }
+
+  if (cmp !== 0) return cmp;
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
 
 function formatIncubationRuleHints(rule: IncubationRuleDef, unlockedFacts: string[]): string[] {
   const hints: string[] = [];
@@ -84,7 +302,7 @@ export function renderBottomBarHtml(
         🧠 Shaman's Mind (${notionCount} Notions${ideaCount > 0 ? ` • ${ideaCount} Ideas` : ''} • ${state.progression.facts.length} Facts)
       </button>
       <button data-action="toggle-modal" data-modal="missions" class="${activeModal === 'missions' ? 'btn-active' : ''}">
-        🌿 Foraging (${missionCount} Active)
+        🧭 Missions (${missionCount} Active)
       </button>
       <button data-action="toggle-modal" data-modal="roster" class="${activeModal === 'roster' ? 'btn-active' : ''}">
         🦎 Critter Roster (${critterCount})
@@ -106,7 +324,10 @@ export function renderSystemModalHtml(
   state: GameState,
   activeModal: ActiveBottomModal,
   lastActionError: string | null = null,
-  selectedLogId: string | null = null
+  selectedLogId: string | null = null,
+  missionBoardSelection?: MissionBoardSelection,
+  rosterSort: RosterSortState = DEFAULT_ROSTER_SORT,
+  rosterColumns: RosterColumnPrefs = DEFAULT_ROSTER_COLUMN_PREFS
 ): string {
   if (state.phase !== 'playing' || activeModal === 'none') return '';
 
@@ -500,9 +721,72 @@ export function renderSystemModalHtml(
       return `<button data-action="toggle-forage-category" data-forage-cat="${cat}" class="${on ? 'btn-active' : ''}" style="padding:3px 7px;font-size:11px;">${on ? '✓ ' : ''}${cat}</button>`;
     }).join('');
 
+    const selType: MissionType = missionBoardSelection?.type ?? 'gather';
+    const selMeta = MISSION_TYPE_META[selType];
+    const selUnlock = isMissionTypeUnlocked(state, selType);
+
+    const missionTabsHtml = ALL_MISSION_TYPES.map((mt) => {
+      const mMeta = MISSION_TYPE_META[mt];
+      const u = isMissionTypeUnlocked(state, mt);
+      return `<button
+        data-action="select-mission-type"
+        data-mission-type="${mt}"
+        class="${selType === mt ? 'btn-active' : ''}"
+        style="padding:4px 8px;font-size:11.5px;${u.unlocked ? '' : 'opacity:0.55;'}"
+        title="${u.unlocked ? mMeta.description : `Requires: ${u.missingFacts.join(', ')}`}"
+      >${u.unlocked ? mMeta.icon : '🔒'} ${mMeta.label}</button>`;
+    }).join('');
+
+    const validNodes = Object.values(state.world.nodes).filter(
+      (n) =>
+        selMeta.allowedNodeTypes.includes(n.type as typeof selMeta.allowedNodeTypes[number]) &&
+        (!selMeta.requiresDiscoveredTarget || n.discovered)
+    );
+    const activeTargetId =
+      validNodes.find((n) => n.id === missionBoardSelection?.targetNodeId)?.id ??
+      validNodes[0]?.id ??
+      selMeta.defaultTargetNodeId;
+
+    const targetBtnsHtml = validNodes.length > 0
+      ? validNodes
+          .map(
+            (n) => `<button
+              data-action="select-mission-target"
+              data-node-id="${n.id}"
+              class="${n.id === activeTargetId ? 'btn-active' : ''}"
+              style="padding:3px 8px;font-size:11px;"
+            >${n.discovered ? n.name : `${n.name} (Uncharted)`} • Hostility ${n.hostility}</button>`
+          )
+          .join('')
+      : `<span class="small-note" style="color:#ffb884;">No discovered ${selMeta.label.toLowerCase()} landmarks yet — run a Scout mission!</span>`;
+
+    const availAdults = Object.values(state.critters).filter(
+      (c) =>
+        c.caveId === state.activeCaveId &&
+        c.needs.health > 20 &&
+        c.role !== 'hatchling' &&
+        c.assignment.mode !== 'mission'
+    );
+    const selectedIds = (missionBoardSelection?.squadIds ?? []).filter((id) =>
+      availAdults.some((c) => c.id === id)
+    );
+    const squadChipsHtml = availAdults
+      .map((c) => {
+        const picked = selectedIds.includes(c.id);
+        return `<button
+          data-action="toggle-mission-squad"
+          data-critter-id="${c.id}"
+          class="${picked ? 'btn-active' : ''}"
+          style="padding:3px 8px;font-size:11px;"
+        >${picked ? '✓ ' : ''}${c.name} (${c.role === 'shaman' ? 'Shaman' : Math.floor(c.needs.health) + ' HP'})</button>`;
+      })
+      .join('');
+
     const activeList = Object.values(state.missions)
       .filter((m) => !m.resolved)
       .map((m) => {
+        const mMeta = MISSION_TYPE_META[m.type];
+        const targetName = state.world.nodes[m.targetNodeId]?.name ?? m.targetNodeId;
         const names = m.critterIds.map((id) => state.critters[id]?.name ?? id).join(', ');
         const pct = Math.min(
           100,
@@ -510,16 +794,22 @@ export function renderSystemModalHtml(
         );
         return `
           <div class="section-card">
-            <div style="font-weight:700;">${names} — Foraging Bramblewood (${pct}% • ${m.encountersResolved} encounters)</div>
+            <div style="font-weight:700;">${mMeta.icon} ${names} — ${mMeta.label}: ${targetName} (${pct}% • ${m.encountersResolved} encounters)</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
           </div>
         `;
       })
       .join('');
 
+    const gatherFilterSection =
+      selType === 'gather'
+        ? `<div class="section-heading" style="margin-top:4px;">Forage Filter Categories</div>
+           <div style="display:flex;flex-wrap:wrap;gap:4px;">${filterChips}</div>`
+        : '';
+
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h3 style="margin:0;color:var(--accent-gold);">Surface Foraging & Colony Food Reserve</h3>
+        <h3 style="margin:0;color:var(--accent-gold);">Regional Missions Board & Food Reserve</h3>
         ${closeBtn}
       </div>
       ${errorBanner}
@@ -533,27 +823,42 @@ export function renderSystemModalHtml(
           <span class="badge">${reserve.totalEdibleMeals} meals • ${reserve.dailyConsumptionMeals}/day burn</span>
         </div>
         <div class="small-note">
-          Free-Agent critters with <strong>🌿 Forage</strong> duty enabled automatically head out for food whenever remaining reserve drops below this threshold:
+          Free-Agent critters with <strong>🌿 Forage</strong> duty enabled automatically head out for food whenever reserve drops below:
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:4px;">${threshBtns}</div>
       </div>
       <div class="section-card" style="margin-bottom:12px;">
-        <div style="font-weight:700;">Bramblewood Fringe (Multi-Step Foraging)</div>
-        <div class="small-note">
-          Foragers face a series of wilderness encounters until their arms are full, bravery retreat HP is hit, or dusk falls. Observant critters skip off-filter spots; sending your <strong>Shaman</strong> lets you make choices directly!
-        </div>
-        <div class="section-heading" style="margin-top:4px;">Target Categories</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;">${filterChips}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">${missionTabsHtml}</div>
+        <div style="font-weight:700;color:#ffe29a;">${selMeta.icon} ${selMeta.label} Expedition (Up to ${selMeta.maxSquadSize} critter${selMeta.maxSquadSize === 1 ? '' : 's'})</div>
+        <div class="small-note">${selMeta.description}</div>
+        ${
+          !selUnlock.unlocked
+            ? `<div class="small-note" style="color:#ffb884;">🔒 Locked — requires Facts: <strong>${selUnlock.missingFacts
+                .map((fid) => FACT_CATALOG[fid]?.name ?? fid)
+                .join(' + ')}</strong></div>`
+            : ''
+        }
+        <div class="section-heading" style="margin-top:4px;">Target Landmark</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">${targetBtnsHtml}</div>
+        <div class="section-heading" style="margin-top:4px;">Squad (${selectedIds.length} / ${selMeta.maxSquadSize} selected; leave blank for auto-pick)</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">${squadChipsHtml || '<span class="small-note">No healthy adult critters free.</span>'}</div>
+        ${gatherFilterSection}
         <div class="control-row" style="margin-top:6px;">
-          <button data-action="dispatch-forage" class="btn-primary">
-            🌿 Send Available Critter Foraging
+          <button
+            data-action="dispatch-regional-mission"
+            data-mission-type="${selType}"
+            data-target-node-id="${activeTargetId}"
+            class="btn-primary"
+            ${!selUnlock.unlocked || validNodes.length === 0 || availAdults.length === 0 ? 'disabled' : ''}
+          >
+            ${selMeta.icon} Dispatch ${selMeta.label}
           </button>
           <button data-action="toggle-shaman-autopilot" class="${cave?.shamanForageAutoPilot ? 'btn-active' : ''}">
             ${cave?.shamanForageAutoPilot ? '🤖 Shaman Auto-Pilot: ON' : '🧭 Shaman Interactive: ON'}
           </button>
         </div>
       </div>
-      <div class="section-heading" style="margin-bottom:6px;">Active Foragers</div>
+      <div class="section-heading" style="margin-bottom:6px;">Active Expeditions</div>
       <div style="display:flex;flex-direction:column;gap:8px;">
         ${activeList || '<div class="small-note">No active expeditions right now.</div>'}
       </div>
@@ -562,6 +867,17 @@ export function renderSystemModalHtml(
 
   if (activeModal === 'roster') {
     const cave = state.caves[state.activeCaveId];
+    const knowsBroodDiscipline = state.progression.facts.includes('brood_discipline');
+    const visibleDomains = ALL_COGNITIVE_DOMAINS.filter((d) =>
+      rosterColumns.visibleDomains.includes(d)
+    );
+    const sortDomainHidden =
+      rosterSort.column.startsWith('domain:') &&
+      !visibleDomains.includes(rosterSort.column.slice('domain:'.length) as CognitiveDomain);
+    const activeSort: RosterSortState =
+      (rosterSort.column === 'courtship' && !knowsBroodDiscipline) || sortDomainHidden
+        ? DEFAULT_ROSTER_SORT
+        : rosterSort;
     const openJobs = cave ? buildCaveJobBoard(state, cave) : [];
     const jobSummary =
       openJobs.length === 0
@@ -571,9 +887,85 @@ export function renderSystemModalHtml(
             .map((j) => `${j.label} (${j.openSeats})`)
             .join(' • ');
 
-    const rows = Object.values(state.critters)
-      .filter((c) => c.needs.health > 0)
-      .sort((a, b) => a.needs.hunger - b.needs.hunger)
+    const livingCritters = Object.values(state.critters).filter((c) => c.needs.health > 0);
+    const allowedCount = livingCritters.filter((c) => c.allowBreeding).length;
+    const allAllowed = livingCritters.length > 0 && allowedCount === livingCritters.length;
+    const courtshipAllControlHtml =
+      knowsBroodDiscipline && livingCritters.length > 0
+        ? `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+             <span class="small-note">Courtship: ${allowedCount}/${livingCritters.length}</span>
+             <button
+               data-action="toggle-all-critter-breeding"
+               class="${allAllowed ? '' : 'btn-active'}"
+               style="padding:3px 8px;font-size:11px;white-space:nowrap;"
+               title="${allAllowed ? 'Pause courtship for all critters (including juveniles upon maturing)' : 'Allow courtship for all critters'}"
+             >${allAllowed ? '✗ Pause All Courtship' : '✓ Allow All Courtship'}</button>
+           </div>`
+        : '';
+
+    const columnsBtnHtml = `<button
+      type="button"
+      data-action="toggle-roster-columns-picker"
+      class="${rosterColumns.pickerOpen ? 'btn-active' : ''}"
+      style="padding:3px 8px;font-size:11px;white-space:nowrap;"
+      title="Add or remove domain skill columns"
+    >Columns (${visibleDomains.length} Skills)</button>`;
+
+    const columnPickerHtml = rosterColumns.pickerOpen
+      ? `<div class="section-card" style="margin-bottom:10px;gap:8px;">
+           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+             <span class="small-note"><strong>Domain Skill Columns:</strong> Click any skill to show or hide its column.</span>
+             <div style="display:flex;gap:4px;">
+               <button type="button" data-action="set-all-roster-domain-cols" data-enabled="true" style="padding:2px 7px;font-size:10.5px;">Show All</button>
+               <button type="button" data-action="set-all-roster-domain-cols" data-enabled="false" style="padding:2px 7px;font-size:10.5px;">Clear</button>
+             </div>
+           </div>
+           <div style="display:flex;flex-wrap:wrap;gap:10px 16px;">
+             ${COGNITIVE_DOMAIN_GROUPS.map(
+               (grp) => `<div style="display:flex;flex-direction:column;gap:4px;">
+                 <div style="font-size:10px;text-transform:uppercase;color:#9eaab8;">${grp.label}</div>
+                 <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                   ${grp.domains
+                     .map((dom) => {
+                       const on = visibleDomains.includes(dom);
+                       const label = formatDomainLabel(dom);
+                       return `<button
+                         type="button"
+                         data-action="toggle-roster-domain-col"
+                         data-domain="${dom}"
+                         class="${on ? 'btn-active' : ''}"
+                         style="padding:2px 6px;font-size:10.5px;opacity:${on ? '1' : '0.6'};"
+                       >${on ? '✓ ' : ''}${label}</button>`;
+                     })
+                     .join('')}
+                 </div>
+               </div>`
+             ).join('')}
+           </div>
+         </div>`
+      : '';
+
+    const renderSortTh = (column: RosterSortColumn, label: string): string => {
+      const isSorted = activeSort.column === column;
+      const ariaSort = isSorted
+        ? activeSort.direction === 'asc'
+          ? 'ascending'
+          : 'descending'
+        : 'none';
+      const arrow = isSorted ? (activeSort.direction === 'asc' ? ' ▲' : ' ▼') : '';
+      return `<th class="${isSorted ? 'sorted' : ''}" aria-sort="${ariaSort}">
+        <button
+          type="button"
+          class="roster-sort-btn"
+          data-action="sort-roster"
+          data-sort-col="${column}"
+          title="Sort by ${label}"
+        >${label}${arrow}</button>
+      </th>`;
+    };
+
+    const rows = livingCritters
+      .sort((a, b) => compareCrittersForRoster(a, b, activeSort))
       .map((c) => {
         const sexIcon = c.sex === 'male' ? '♂' : '♀';
         const giftedTag =
@@ -582,6 +974,9 @@ export function renderSystemModalHtml(
             : c.fertilized
               ? ' 🥚'
               : '';
+        const ageTicks = Math.max(0, state.tick - c.birthTick);
+        const ageDays = Math.floor(ageTicks / TICKS_PER_DAY);
+        const birthDay = Math.floor(c.birthTick / TICKS_PER_DAY) + 1;
         const duties = ensureCritterJobDuties(c);
         const modeHtml =
           c.role === 'hatchling'
@@ -608,16 +1003,65 @@ export function renderSystemModalHtml(
                 }).join('')}
                </div>`;
 
+        const courtshipTitle =
+          c.role === 'hatchling'
+            ? c.allowBreeding
+              ? 'Juveniles cannot breed yet — click to pause courtship upon maturing'
+              : 'Juveniles cannot breed yet — courtship will remain paused upon maturing'
+            : c.allowBreeding
+              ? 'Courtship allowed — click to pause'
+              : 'Courtship paused — click to allow';
+        const courtshipCellHtml = knowsBroodDiscipline
+          ? `<td><button
+              data-action="toggle-critter-breeding"
+              data-critter-id="${c.id}"
+              class="${c.allowBreeding ? 'btn-active' : ''}"
+              style="padding:2px 6px;font-size:10.5px;"
+              title="${courtshipTitle}"
+            >${c.allowBreeding ? '✓ Courtship Allowed' : '✗ Courtship Paused'}</button></td>`
+          : '';
+
+        const equipEntries: Array<{ label: string; name: string }> = [];
+        for (const [slotKey, slotLabel] of EQUIP_SLOT_LABELS) {
+          const itemId = c.equipment[slotKey];
+          if (!itemId) continue;
+          equipEntries.push({
+            label: slotLabel,
+            name: getItemDef(itemId)?.name ?? itemId
+          });
+        }
+        const equippedHtml =
+          equipEntries.length === 0
+            ? '<span class="muted">—</span>'
+            : `<span class="small-note" style="color:var(--text-main);" title="${equipEntries
+                .map((e) => `${e.label}: ${e.name}`)
+                .join(' • ')}">${equipEntries.map((e) => e.name).join(', ')}</span>`;
+
+        const domainCellsHtml = visibleDomains
+          .map((dom) => {
+            const baseVal = Math.floor(c.domainExperience[dom] ?? 0);
+            const effVal = getEffectiveDomainSkill(c, dom);
+            const boosted = effVal > baseVal;
+            const label = formatDomainLabel(dom);
+            return `<td style="color:${boosted ? '#a8f09c' : effVal > 0 ? '#ffe29a' : '#777'};font-weight:${effVal > 0 ? '600' : '400'};" title="${label}: ${effVal}${boosted ? ` (base ${baseVal} + bonus)` : ''}">${effVal}</td>`;
+          })
+          .join('');
+
         return `
         <tr>
           <td><strong>${c.name}</strong> <span class="muted">${sexIcon}${giftedTag}</span></td>
           <td>${c.role} (${c.archetype})</td>
+          <td title="Age: ${ageDays} full day${ageDays === 1 ? '' : 's'} (born Day ${birthDay}, tick ${c.birthTick})">${ageDays}d</td>
+          <td>${c.size.toFixed(2)}</td>
           <td>${modeHtml}</td>
           <td>${dutiesHtml}</td>
+          ${courtshipCellHtml}
+          <td>${equippedHtml}</td>
           <td>${c.activity.replace('_', ' ')}</td>
           <td style="color:${c.needs.hunger < 25 ? '#ff7b73' : '#a8f09c'}">${Math.floor(c.needs.hunger)}%</td>
           <td>${Math.floor(c.needs.energy)}%</td>
           <td>${Math.floor(c.needs.health)}%</td>
+          ${domainCellsHtml}
           <td>
             <button data-action="focus-critter" data-critter-id="${c.id}">Inspect</button>
           </td>
@@ -632,27 +1076,39 @@ export function renderSystemModalHtml(
         ${closeBtn}
       </div>
       ${errorBanner}
-      <div class="section-card" style="margin-bottom:10px;">
-        <div class="small-note">
+      <div class="section-card" style="margin-bottom:10px;display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div class="small-note" style="flex:1;min-width:220px;">
           <strong>Colony Job Board:</strong> ${jobSummary}
         </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${courtshipAllControlHtml}
+          ${columnsBtnHtml}
+        </div>
       </div>
-      <table class="roster-table">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Role / Form</th>
-            <th>Mode</th>
-            <th>Allowed Job Duties (Click to Toggle)</th>
-            <th>Activity</th>
-            <th>Hunger</th>
-            <th>Energy</th>
-            <th>Health</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>
+      ${columnPickerHtml}
+      <div style="overflow-x:auto;">
+        <table class="roster-table">
+          <thead>
+            <tr>
+              ${renderSortTh('name', 'Name')}
+              ${renderSortTh('role', 'Role / Form')}
+              ${renderSortTh('age', 'Age')}
+              ${renderSortTh('size', 'Size')}
+              ${renderSortTh('mode', 'Mode')}
+              ${renderSortTh('duties', 'Allowed Job Duties (Click to Toggle)')}
+              ${knowsBroodDiscipline ? renderSortTh('courtship', 'Courtship') : ''}
+              ${renderSortTh('equipment', 'Equipped')}
+              ${renderSortTh('activity', 'Activity')}
+              ${renderSortTh('hunger', 'Hunger')}
+              ${renderSortTh('energy', 'Energy')}
+              ${renderSortTh('health', 'Health')}
+              ${visibleDomains.map((dom) => renderSortTh(`domain:${dom}`, formatDomainLabel(dom))).join('')}
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
     `;
   }
 

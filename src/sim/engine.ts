@@ -12,6 +12,7 @@ import { stepJobBoardAssignments } from './jobs';
 import { stepPassiveCaveLogistics } from './logistics';
 import { stepActiveMissions } from './missions';
 import { stepCritterNeedsAndWork } from './needs';
+import { stepActiveRaids } from './raids';
 import { stepNotionSparking } from './progression';
 import { syncCaveStockpiles } from './resources';
 import { stepTutorialMilestones } from './tutorial';
@@ -46,6 +47,7 @@ export function stepSimulation(state: GameState): void {
   }
 
   stepActiveMissions(state);
+  stepActiveRaids(state);
   stepCritterNeedsAndWork(state);
   stepBreedingAndSexCycles(state);
   stepEggIncubation(state);

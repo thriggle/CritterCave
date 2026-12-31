@@ -38,6 +38,15 @@ export const INTRO_LOOT_CATALOG: Record<IntroLootId, IntroLootDefinition> = {
     summary: 'Heavy basalt slab carved with ancient dragon-kin runes.',
     day1Impact: 'Heavy (2 slots); secures 1 Draconic Tablet ready for future decoding.'
   },
+  inscribed_tablet: {
+    id: 'inscribed_tablet',
+    name: 'Inscribed Clay Tablet',
+    shortLabel: 'Clay Tablet',
+    actionCost: 1,
+    slotCost: 1,
+    summary: 'Kiln-fired wedge-script slab preserving the fallen warren’s hard-won know-how.',
+    day1Impact: 'Compact heirloom (1 slot); carries an extra recorded Fact into the next generation!'
+  },
   grub_spores: {
     id: 'grub_spores',
     name: 'Sack of Grub Spores',

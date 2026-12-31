@@ -3,6 +3,7 @@ import { TICKS_PER_DAY } from '../data/constants';
 import { INTRO_LOOT_CATALOG } from '../data/introMap';
 import { NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
 import { getShamanContemplationCandidates } from '../sim/jobs';
+import { calculateCaveRaidThreat, getRaidParleyOptions } from '../sim/raids';
 import {
   countCaveBeds,
   getItemCount,
@@ -164,6 +165,34 @@ export function renderTopLeftHudHtml(state: GameState): string {
 
   const reserveDays = cave.foodReserveDays ?? 0;
   const reserveLabel = reserveDays >= 25 ? '25d+' : `${reserveDays.toFixed(1)}d`;
+  const raidThreat = calculateCaveRaidThreat(cave);
+  const activeRaid = Object.values(state.raids ?? {}).find((r) => r.caveId === cave.id);
+  let raidBannerHtml = '';
+  if (activeRaid) {
+    const canParley = getRaidParleyOptions(state, activeRaid).length > 0;
+    const aliveCount = activeRaid.raiders.filter((r) => r.hp > 0).length;
+    const countdown =
+      activeRaid.phase === 'warning'
+        ? ` • ${Math.max(1, Math.ceil(activeRaid.warningTicksRemaining / 10))}s`
+        : ` • ${activeRaid.phase.toUpperCase()}`;
+    raidBannerHtml = `
+      <div class="section-card" style="margin-top:6px;border-color:rgba(235,94,85,0.75);background:rgba(130,35,30,0.38);padding:6px 8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-weight:700;color:#ffd0cc;font-size:12px;">
+            🚨 ${activeRaid.phase === 'warning' ? 'INCOMING' : 'RAID'}: ${aliveCount} ${activeRaid.label}${countdown}
+          </span>
+          <div style="display:flex;gap:4px;">
+            <button data-action="rally-defenders" class="btn-danger" style="padding:2px 8px;font-size:11px;">🛡 Rally Defenders</button>
+            ${
+              canParley
+                ? `<button data-action="open-raid-parley" data-raid-id="${activeRaid.id}" class="btn-primary" style="padding:2px 8px;font-size:11px;">💬 Parley</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   return `
     <div class="hud-title-row">
@@ -220,7 +249,13 @@ export function renderTopLeftHudHtml(state: GameState): string {
         <span class="stat-label">Rep:</span>
         <span class="stat-val">${cave.metrics.reputation}</span>
       </div>
+      <div class="stat-chip" title="${cave.revealedToOutsiders ? 'Warren location is known to outsiders! Raids possible when Pop ≥ 4 and Threat ≥ 15.' : 'Hidden from outsiders — no random raids yet.'}">
+        <span class="stat-label">Threat:</span>
+        <span class="stat-val" style="color:${cave.revealedToOutsiders && raidThreat >= 15 ? '#ff9f80' : '#a8e6c1'}">${raidThreat}</span>
+        <span class="muted">${cave.revealedToOutsiders ? '(Seen)' : '(Hidden)'}</span>
+      </div>
     </div>
+    ${raidBannerHtml}
   `;
 }
 

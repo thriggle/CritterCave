@@ -1,5 +1,5 @@
-export const SAVE_VERSION = 3;
-export const AUTOSAVE_STORAGE_KEY = 'critter_cave_autosave_v3';
+export const SAVE_VERSION = 4;
+export const AUTOSAVE_STORAGE_KEY = 'critter_cave_autosave_v4';
 export const AUTOSAVE_INTERVAL_MS = 30_000;
 
 // Simulation timing
@@ -146,3 +146,25 @@ export const APPRENTICE_MENTOR_PONDER_BONUS = 0.2; // +20% pondering speed assis
 export const JOB_BOARD_POLL_INTERVAL_TICKS = 10; // 1Hz autonomous job polling
 export const DEFAULT_AUTO_FORAGE_THRESHOLD_DAYS = 1.25; // ~1500 ticks of remaining food reserve
 export const MAX_CONCURRENT_AUTO_FORAGERS = 2;
+
+// Phase 3: Regional Missions, Tunnel Traps, Clayworks Tablets, & Inward Raids
+export const MAX_TRAPS_PER_TUNNEL = 2;
+export const MISSION_MAX_SQUAD_SIZE = 3;
+export const MISSION_MAX_DURATION_TICKS = 360;
+export const MISSION_STEP_TICKS = 65;
+export const MISSION_SKIP_TICKS = 22;
+
+export const CLAYWORKS_INSCRIBE_TICKS = 320;
+export const CLAYWORKS_INSCRIBE_COST = { clay: 2, wood: 1 } as const;
+
+export const RAID_MIN_POPULATION = 4; // Living critters (including hatchlings)
+export const RAID_MIN_THREAT = 15;
+export const RAID_REVEAL_VISIBILITY_THRESHOLD = 40;
+export const RAID_WARNING_TICKS = 300; // ~0.25 day advance warning before raiders enter SURFACE
+export const RAID_COOLDOWN_DAYS = 2;
+export const RAIDER_TRAVEL_PROGRESS_PER_TICK = 0.036;
+export const RAID_COMBAT_INTERVAL_TICKS = 14;
+export const NET_TRAP_VULNERABILITY_MULT = 1.35;
+export const NET_TRAP_DURATION_TICKS = 240;
+export const ROCK_FALL_STUN_TICKS = 90;
+export const PIT_TRAP_DELAY_TICKS = 70;

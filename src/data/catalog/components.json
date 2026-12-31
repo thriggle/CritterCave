@@ -131,7 +131,7 @@
     "clayworks": {
       "id": "clayworks",
       "name": "Clayworks",
-      "description": "Kiln and molding tables for shaping pots, bricks, and trap components.",
+      "description": "Kiln and molding tables for firing trade pottery and inscribing cuneiform clay tablets of tribal knowledge.",
       "buildableByPlayer": true,
       "requiredFact": "clayworks",
       "cost": { "stone": 4, "wood": 2, "clay": 3 },
@@ -139,8 +139,8 @@
       "maxWorkers": 2,
       "bedCapacity": 0,
       "eggCapacity": 0,
-      "storageCapacity": 0,
-      "acceptedTags": [],
+      "storageCapacity": 80,
+      "acceptedTags": ["treasure", "material"],
       "phaseAvailable": 3,
       "emissions": { "heat": 18, "light": 16, "smoke": 6, "materialInfluence": { "clay": 14, "mud": 10 } }
     },
@@ -182,6 +182,27 @@
       "description": "Masks the cave mouth with brambles and moss, lowering surface Visibility.",
       "cost": { "stone": 1, "wood": 3, "clay": 1 },
       "requiredFact": "hide_the_door"
+    },
+    "weapon_trap": {
+      "id": "weapon_trap",
+      "name": "Spring-Spear Trap",
+      "description": "Concealed tensioned spears lining a tunnel wall. Deals heavy piercing damage to passing raiders.",
+      "cost": { "wood": 2, "stone": 2, "bones": 1 },
+      "requiredFact": "weapon_traps"
+    },
+    "rock_fall_trap": {
+      "id": "rock_fall_trap",
+      "name": "Shale Deadfall Trap",
+      "description": "Loose overhead boulders released by a tripwire. Strikes every raider in the squad and briefly stuns them.",
+      "cost": { "stone": 4, "wood": 1, "vines": 1 },
+      "requiredFact": "rock_fall_traps"
+    },
+    "net_trap": {
+      "id": "net_trap",
+      "name": "Bramble Net Trap",
+      "description": "Weighted vine snare that entangles raiders, slowing them and causing +35% damage taken while trapped.",
+      "cost": { "vines": 3, "wood": 1 },
+      "requiredFact": "net_traps"
     }
   }
 }

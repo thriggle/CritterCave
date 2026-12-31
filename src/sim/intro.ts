@@ -225,6 +225,27 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
     });
   }
 
+  const inscribedTablets = fallenCave.inscribedTablets ?? [];
+  const clayworksChamber = excavated.find((c) =>
+    c.slots.some((s) => s.component === 'clayworks')
+  );
+  const retainedInscribedFacts: string[] = [];
+  if (inscribedTablets.length > 0) {
+    for (const tab of inscribedTablets) {
+      if (
+        tab.factId &&
+        tab.factId !== retainedAncestralFact &&
+        !retainedInscribedFacts.includes(tab.factId)
+      ) {
+        retainedInscribedFacts.push(tab.factId);
+      }
+    }
+    candidateLoot.push({
+      loot: 'inscribed_tablet',
+      preferredChamberId: clayworksChamber?.id ?? workshopChamber?.id ?? null
+    });
+  }
+
   const denChamber = excavated.find((c) => c.slots.some((s) => s.component === 'den'));
   if (denChamber || excavated.length >= 3) {
     candidateLoot.push({
@@ -310,6 +331,7 @@ export function startFallenCaveEscapeIntro(fallenState: GameState): GameState {
     setting: 'fallen_cave',
     sourceCaveName: fallenCave.name,
     retainedAncestralFact,
+    retainedInscribedFacts,
     turn: 0,
     maxTurns: DEFAULT_INTRO_MAX_TURNS,
     playerNodeId: playerStart.id,
@@ -388,13 +410,18 @@ export function completeIntroToDay1(
     }
   }
 
+  const carriedInscribedFacts = finalItems.includes('inscribed_tablet')
+    ? [...(intro.retainedInscribedFacts ?? [])]
+    : [];
+
   return initializeDay1CaveState(state, {
     collectedItems: finalItems,
     rescuedCritters: intro.rescuedCritters,
     singeDamage: emergencyEscaped ? EMERGENCY_ESCAPE_SINGE_DAMAGE : 0,
     emergencyEscaped,
     lineage: state.lineage,
-    retainedAncestralFact: intro.retainedAncestralFact
+    retainedAncestralFact: intro.retainedAncestralFact,
+    retainedInscribedFacts: carriedInscribedFacts
   });
 }
 

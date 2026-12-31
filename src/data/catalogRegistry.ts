@@ -17,7 +17,12 @@ import {
   syncIncubationRulesFromDefs
 } from './incubation';
 import { ITEM_CATALOG, ItemDefinition } from './items';
-import { ForageChallenge, SURFACE_FORAGE_TABLE } from './missions';
+import {
+  ForageChallenge,
+  MISSION_TABLES,
+  RegionalMissionTableKey,
+  SURFACE_FORAGE_TABLE
+} from './missions';
 import {
   BASELINE_DAY1_FACTS,
   FACT_CATALOG,
@@ -38,6 +43,7 @@ export interface CatalogBundle {
   tablets: Record<string, TabletDefinition>;
   baselineDay1Facts: string[];
   surfaceForageTable: ForageChallenge[];
+  missionTables: Record<RegionalMissionTableKey, ForageChallenge[]>;
   incubationRules: IncubationRuleDef[];
   visuals: Record<string, EntityVisualSpec>;
 }
@@ -90,6 +96,7 @@ export function getCatalogBundle(): CatalogBundle {
     tablets: cloneJson(TABLET_CATALOG),
     baselineDay1Facts: cloneJson(BASELINE_DAY1_FACTS),
     surfaceForageTable: cloneJson(SURFACE_FORAGE_TABLE),
+    missionTables: cloneJson(MISSION_TABLES),
     incubationRules: cloneJson(INCUBATION_RULE_DEFS),
     visuals: cloneJson(VISUAL_CATALOG)
   };
@@ -145,6 +152,13 @@ export function applyCatalogBundleInMemory(partial: Partial<CatalogBundle>): voi
     );
   }
 
+  if (partial.missionTables) {
+    mutateRecordCatalogInPlace(
+      MISSION_TABLES as unknown as Record<string, object>,
+      partial.missionTables as unknown as Record<string, object>
+    );
+  }
+
   if (partial.incubationRules) {
     INCUBATION_RULE_DEFS.splice(
       0,
@@ -177,6 +191,21 @@ export function resetCatalogBundleToDefaults(): CatalogBundle {
     baselineDay1Facts: cloneJson(rawProgressionCatalog.baselineDay1Facts),
     surfaceForageTable: cloneJson(
       rawMissionsCatalog.surfaceForageTable as unknown as ForageChallenge[]
+    ),
+    missionTables: cloneJson(
+      ((
+        rawMissionsCatalog as unknown as {
+          missionTables?: Record<RegionalMissionTableKey, ForageChallenge[]>;
+        }
+      ).missionTables ?? {
+        fish: [],
+        hunt: [],
+        scout: [],
+        thieve: [],
+        raid: [],
+        extort: [],
+        capture: []
+      })
     ),
     incubationRules: cloneJson(
       rawIncubationCatalog.incubationRules as unknown as IncubationRuleDef[]

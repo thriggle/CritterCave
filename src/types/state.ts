@@ -78,7 +78,8 @@ export type JobDuty =
   | 'farm'
   | 'haul_tend'
   | 'forage'
-  | 'study_heal';
+  | 'study_heal'
+  | 'defend';
 
 export const ALL_JOB_DUTIES: JobDuty[] = [
   'dig',
@@ -86,7 +87,8 @@ export const ALL_JOB_DUTIES: JobDuty[] = [
   'farm',
   'haul_tend',
   'forage',
-  'study_heal'
+  'study_heal',
+  'defend'
 ];
 
 export const JOB_DUTY_META: Record<
@@ -128,6 +130,12 @@ export const JOB_DUTY_META: Record<
     shortLabel: 'Study',
     label: 'Workshop Study & Healing',
     primaryDomain: 'arcane'
+  },
+  defend: {
+    icon: '🛡',
+    shortLabel: 'Defend',
+    label: 'Guard & Repel Raiders',
+    primaryDomain: 'smacking'
   }
 };
 
@@ -222,6 +230,7 @@ export interface GameState {
   critters: Record<string, Critter>;
   eggs: Record<string, Egg>;
   missions: Record<string, ActiveMission>;
+  raids?: Record<string, ActiveRaid>;
   progression: ProgressionState;
   world: WorldState;
   pendingEvents: GameEvent[];
@@ -232,6 +241,7 @@ export type IntroLootId =
   | 'extra_eggs'
   | 'trapped_critter'
   | 'draconic_tablet'
+  | 'inscribed_tablet'
   | 'grub_spores'
   | 'ember_jar'
   | 'shiny_trinkets';
@@ -251,6 +261,7 @@ export interface IntroState {
   setting: 'burning_village' | 'fallen_cave';
   sourceCaveName: string | null;
   retainedAncestralFact: string | null;
+  retainedInscribedFacts?: string[];
   turn: number;
   maxTurns: number;
   playerNodeId: string;
@@ -282,7 +293,20 @@ export type ComponentType =
   | 'clayworks'
   | 'cache';
 
-export type EnhancementType = 'ladder' | 'pit_trap' | 'disguised_entrance';
+export type EnhancementType =
+  | 'ladder'
+  | 'pit_trap'
+  | 'disguised_entrance'
+  | 'weapon_trap'
+  | 'rock_fall_trap'
+  | 'net_trap';
+
+export interface InscribedTabletRecord {
+  id: string;
+  factId: string;
+  inscribedDay: number;
+  inscribedBy: string;
+}
 
 export interface ChamberSlot {
   index: number;
@@ -291,9 +315,11 @@ export interface ChamberSlot {
   buildProgress: number; // 0-100
   deliveredMaterials: ItemInventory;
   workProgress: number; // 0-100 operational progress
-  craftingItemId?: ItemId | null; // Active equipment recipe queued at shaman_workshop / armory
+  craftingItemId?: ItemId | null; // Active equipment/pottery recipe queued at shaman_workshop / armory / clayworks
   craftQueueCount?: number; // Remaining units to craft in current batch
   craftProgress?: number; // 0-100 crafting progress for current unit
+  inscribingFactId?: string | null; // Active cuneiform Fact inscription queued at clayworks
+  inscribeProgress?: number; // 0-100 inscription progress
   lit: boolean; // Used by fire_pit
   fuelBuffer: number; // Wood fuel remaining inside fire_pit (0-100 = 1 wood unit)
   autoGatherEggs?: boolean; // Used by egg_nest (defaults true)
@@ -371,6 +397,10 @@ export interface Cave {
   autoForageThresholdDays: number; // 0 = disabled, e.g. 1.25 = auto-forage below 1.25 days of food
   foodReserveDays: number; // Derived remaining days of edible food at current colony burn
   breedingEnabled: boolean;
+  revealedToOutsiders?: boolean;
+  lastRaidCheckDay?: number;
+  lastRaidDay?: number;
+  inscribedTablets?: InscribedTabletRecord[];
   activeModifiers: CaveModifier[];
   foodLedger: {
     producedToday: number;
@@ -408,6 +438,8 @@ export type CritterActivity =
   | 'tending_wounds'
   | 'conveying_notion'
   | 'receiving_notion'
+  | 'fighting'
+  | 'fleeing'
   | 'on_mission';
 
 export interface WitnessedEvent {
@@ -481,6 +513,7 @@ export interface Critter {
   maxNotions?: number;
   notionsSparked: number;
   size: number; // ~0.55 as hatchling growing to ~0.85-1.25 as adult
+  birthTick: number; // Simulation tick when this critter spawned or hatched
   scaleColor: string; // Hex color established at hatching from eggExposure / lineageImprint
   needs: { hunger: number; energy: number; health: number }; // 0-100
   traits: Record<TraitKey, number>; // 1-10 innate traits
@@ -573,7 +606,70 @@ export interface ProgressionState {
   activeTabletId?: string | null;
 }
 
-export type MissionType = 'gather' | 'fish' | 'hunt' | 'scout' | 'raid' | 'extort' | 'capture';
+export type MissionType =
+  | 'gather'
+  | 'fish'
+  | 'hunt'
+  | 'scout'
+  | 'thieve'
+  | 'raid'
+  | 'extort'
+  | 'capture';
+
+export type RaiderFaction = 'adventurers' | 'bandits' | 'monsters' | 'slavers' | 'villagers';
+export type RaiderMotive = 'treasure' | 'gold_only' | 'exterminate' | 'food' | 'eggs';
+export type RaidPhase = 'warning' | 'invading' | 'retreating';
+
+export interface RaiderUnit {
+  id: string;
+  name: string;
+  faction: RaiderFaction;
+  hp: number;
+  maxHp: number;
+  attack: number;
+  armor: number;
+  carryCapacity: number;
+  cargo: ItemInventory;
+  stolenEggIds: string[];
+  stunTicks: number;
+  nettedTicks: number;
+  location: {
+    nodeId: string; // 'SURFACE' or chamberId
+    movingToNodeId: string | null;
+    pathQueue: string[];
+    travelProgress: number;
+  };
+}
+
+export interface RaidHitMarker {
+  id: string;
+  nodeId: string;
+  text: string;
+  color: string;
+  expiresTick: number;
+}
+
+export interface ActiveRaid {
+  id: string;
+  caveId: string;
+  sourceWorldNodeId: string | null;
+  faction: RaiderFaction;
+  motive: RaiderMotive;
+  label: string;
+  phase: RaidPhase;
+  warningTicksRemaining: number;
+  startTick: number;
+  elapsedTicks: number;
+  initialTotalHp: number;
+  lootQuotaValue: number;
+  triggeredTraps: Record<string, EnhancementType[]>;
+  raiders: RaiderUnit[];
+  smashedEggs: number;
+  raidersDefeated: number;
+  nextCombatTick: number;
+  parleyed: boolean;
+  hitMarkers?: RaidHitMarker[];
+}
 
 export interface PendingMissionChallenge {
   challengeId: string;
@@ -619,6 +715,8 @@ export interface WorldState {
       pos: { x: number; y: number };
       discovered: boolean;
       hostility: number;
+      lastRaidedDay?: number;
+      extortedUntilDay?: number;
     }
   >;
 }
@@ -636,6 +734,7 @@ export interface GameEvent {
   body: string;
   tone: 'info' | 'warning' | 'danger' | 'discovery';
   missionId?: string;
+  raidId?: string;
   prodigyCritterId?: string;
   choices: GameEventChoice[];
 }

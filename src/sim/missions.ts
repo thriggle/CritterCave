@@ -1,12 +1,15 @@
 import {
+  MISSION_MAX_DURATION_TICKS,
+  MISSION_MAX_SQUAD_SIZE,
+  MISSION_SKIP_TICKS,
+  MISSION_STEP_TICKS,
   SURFACE_FORAGE_MAX_DURATION_TICKS,
   SURFACE_FORAGE_SKIP_TICKS,
   SURFACE_FORAGE_STEP_TICKS
 } from '../data/constants';
 import { getItemCategory, getItemDef, getItemSize, itemHasTag } from '../data/items';
-import { ForageChallenge, SURFACE_FORAGE_TABLE } from '../data/missions';
+import { ForageChallenge, getMissionTable } from '../data/missions';
 import { NOTION_CATALOG } from '../data/progression';
-import { trySparkNotionFromObservation } from './progression';
 import {
   ActiveMission,
   ALL_FORAGE_CATEGORIES,
@@ -14,9 +17,11 @@ import {
   Critter,
   ForageCategoryTag,
   GameEventChoice,
-  GameState
+  GameState,
+  MissionType
 } from '../types/state';
 import { addLog, sparkNotionIfMissing } from './factory';
+import { trySparkNotionFromObservation } from './progression';
 import {
   addInventoryInto,
   addItemCount,
@@ -38,6 +43,192 @@ import {
   hasRecognizableAuthority,
   recordWitnessedEvent
 } from './stats';
+
+export interface MissionTypeMeta {
+  type: MissionType;
+  icon: string;
+  label: string;
+  description: string;
+  requiredFact: string | null;
+  extraRequiredFacts?: string[];
+  maxSquadSize: number;
+  defaultTargetNodeId: string;
+  allowedNodeTypes: Array<'forest' | 'river' | 'village' | 'castle' | 'ruins' | 'outpost_site'>;
+  requiresDiscoveredTarget: boolean;
+  revealsCaveOnSuccess: boolean;
+  revealsCaveOnFail: boolean;
+  hostilityOnSuccess: number;
+  hostilityOnFail: number;
+  visibilityOnSuccess: number;
+  reputationOnSuccess: number;
+}
+
+export const ALL_MISSION_TYPES: MissionType[] = [
+  'gather',
+  'fish',
+  'hunt',
+  'scout',
+  'capture',
+  'thieve',
+  'raid',
+  'extort'
+];
+
+export const MISSION_TYPE_META: Record<MissionType, MissionTypeMeta> = {
+  gather: {
+    type: 'gather',
+    icon: '🌿',
+    label: 'Gather',
+    description: 'Forage hillside brush for grubs, berries, firewood, herbs, vines, and clay.',
+    requiredFact: 'foraging',
+    maxSquadSize: 1,
+    defaultTargetNodeId: 'world_nearby_woods',
+    allowedNodeTypes: ['forest', 'river', 'ruins'],
+    requiresDiscoveredTarget: true,
+    revealsCaveOnSuccess: false,
+    revealsCaveOnFail: false,
+    hostilityOnSuccess: 0,
+    hostilityOnFail: 0,
+    visibilityOnSuccess: 0,
+    reputationOnSuccess: 0
+  },
+  fish: {
+    type: 'fish',
+    icon: '🐟',
+    label: 'Fish',
+    description: 'Send 1–3 critters to creeks and pools for rich catches of fish, clay, and silt mud.',
+    requiredFact: 'fishing',
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_creek',
+    allowedNodeTypes: ['river', 'forest'],
+    requiresDiscoveredTarget: false,
+    revealsCaveOnSuccess: false,
+    revealsCaveOnFail: false,
+    hostilityOnSuccess: 0,
+    hostilityOnFail: 0,
+    visibilityOnSuccess: 0,
+    reputationOnSuccess: 0
+  },
+  hunt: {
+    type: 'hunt',
+    icon: '🏹',
+    label: 'Hunt',
+    description: 'Stalk woodland game with 1–3 hunters for generous meat and beast bones (ranged gear shines!).',
+    requiredFact: 'hunting',
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_nearby_woods',
+    allowedNodeTypes: ['forest', 'ruins'],
+    requiresDiscoveredTarget: true,
+    revealsCaveOnSuccess: false,
+    revealsCaveOnFail: true,
+    hostilityOnSuccess: 1,
+    hostilityOnFail: 3,
+    visibilityOnSuccess: 1,
+    reputationOnSuccess: 0
+  },
+  scout: {
+    type: 'scout',
+    icon: '👁',
+    label: 'Scout',
+    description: 'Chart mist-shrouded landmarks on the World Map using sneaking and awareness.',
+    requiredFact: 'scouting',
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_creek',
+    allowedNodeTypes: ['forest', 'river', 'village', 'castle', 'ruins', 'outpost_site'],
+    requiresDiscoveredTarget: false,
+    revealsCaveOnSuccess: false,
+    revealsCaveOnFail: true,
+    hostilityOnSuccess: 0,
+    hostilityOnFail: 6,
+    visibilityOnSuccess: 0,
+    reputationOnSuccess: 0
+  },
+  capture: {
+    type: 'capture',
+    icon: '🪤',
+    label: 'Capture',
+    description: 'Snare wild quarry whole for huge meat, grub, and bone yields (future Animal Cages & pets!).',
+    requiredFact: 'capture',
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_nearby_woods',
+    allowedNodeTypes: ['forest', 'river'],
+    requiresDiscoveredTarget: true,
+    revealsCaveOnSuccess: false,
+    revealsCaveOnFail: false,
+    hostilityOnSuccess: 0,
+    hostilityOnFail: 2,
+    visibilityOnSuccess: 1,
+    reputationOnSuccess: 1
+  },
+  thieve: {
+    type: 'thieve',
+    icon: '🐾',
+    label: 'Thieve',
+    description: 'Stealth-focused pilfering of coins, glass, and metals with much lower hostility than open raids.',
+    requiredFact: 'thieving',
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_burned_ruins',
+    allowedNodeTypes: ['ruins', 'village', 'castle'],
+    requiresDiscoveredTarget: true,
+    revealsCaveOnSuccess: false,
+    revealsCaveOnFail: true,
+    hostilityOnSuccess: 4,
+    hostilityOnFail: 12,
+    visibilityOnSuccess: 2,
+    reputationOnSuccess: 2
+  },
+  raid: {
+    type: 'raid',
+    icon: '⚔',
+    label: 'Raid',
+    description: 'Armed assault on ruins, hamlets, or keeps for huge treasure hauls—spikes Visibility, Hostility, and reveals your cave!',
+    requiredFact: 'raiding',
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_burned_ruins',
+    allowedNodeTypes: ['ruins', 'village', 'castle'],
+    requiresDiscoveredTarget: true,
+    revealsCaveOnSuccess: true,
+    revealsCaveOnFail: true,
+    hostilityOnSuccess: 18,
+    hostilityOnFail: 14,
+    visibilityOnSuccess: 12,
+    reputationOnSuccess: 8
+  },
+  extort: {
+    type: 'extort',
+    icon: '💬',
+    label: 'Extort',
+    description: 'Requires Crude Outsider Tongue. Intimidate villages or passing caravans into paying regular tribute.',
+    requiredFact: 'extortion',
+    extraRequiredFacts: ['crude_language'],
+    maxSquadSize: MISSION_MAX_SQUAD_SIZE,
+    defaultTargetNodeId: 'world_human_hamlet',
+    allowedNodeTypes: ['village', 'castle'],
+    requiresDiscoveredTarget: true,
+    revealsCaveOnSuccess: true,
+    revealsCaveOnFail: true,
+    hostilityOnSuccess: 12,
+    hostilityOnFail: 16,
+    visibilityOnSuccess: 6,
+    reputationOnSuccess: 6
+  }
+};
+
+export function isMissionTypeUnlocked(
+  state: GameState,
+  missionType: MissionType
+): { unlocked: true } | { unlocked: false; missingFacts: string[] } {
+  const meta = MISSION_TYPE_META[missionType];
+  const reqs = [
+    ...(meta.requiredFact ? [meta.requiredFact] : []),
+    ...(meta.extraRequiredFacts ?? [])
+  ];
+  const missing = reqs.filter((f) => !state.progression.facts.includes(f));
+  if (missing.length > 0) {
+    return { unlocked: false, missingFacts: missing };
+  }
+  return { unlocked: true };
+}
 
 export function toggleCaveForageCategory(
   state: GameState,
@@ -64,86 +255,157 @@ export interface DispatchForageOptions {
   interactive?: boolean;
 }
 
-export function dispatchSurfaceForage(
-  state: GameState,
-  critterId?: string,
-  options?: DispatchForageOptions
-): { ok: true; missionId: string } | { ok: false; error: string } {
-  const cave = state.caves[state.activeCaveId];
-  if (!cave) return { ok: false, error: 'No active cave.' };
+export interface DispatchRegionalMissionOptions {
+  type: MissionType;
+  targetNodeId?: string;
+  critterIds?: string[];
+  filterCategories?: ForageCategoryTag[];
+  interactive?: boolean;
+}
 
-  let candidate = critterId ? state.critters[critterId] : undefined;
-  if (!candidate) {
-    const adults = Object.values(state.critters).filter(
-      (c) =>
-        c.caveId === cave.id &&
-        c.needs.health > 0 &&
-        c.role !== 'hatchling' &&
-        c.assignment.mode !== 'mission'
-    );
-    candidate = adults.find((c) => c.assignment.mode === 'idle') ?? adults[0];
-  }
+function getSquadCarryBulk(squad: Critter[]): number {
+  return squad.reduce((sum, c) => sum + getEffectiveCarryBulk(c), 0);
+}
 
-  if (!candidate || candidate.needs.health <= 0 || candidate.role === 'hatchling') {
-    return { ok: false, error: 'No available adult critter to send foraging.' };
-  }
-  if (candidate.assignment.mode === 'mission') {
-    return { ok: false, error: `${candidate.name} is already on a foraging foray.` };
-  }
-  if (candidate.needs.health <= 20) {
-    return { ok: false, error: `${candidate.name} is too injured for the surface woods.` };
-  }
+function getSquadLeader(squad: Critter[]): Critter {
+  return squad.find((c) => c.role === 'shaman') ?? squad[0];
+}
 
-  // Drop any carried cargo or carried floor egg safely before heading out
-  if (hasAnyItems(candidate.cargo)) {
-    const ch = cave.chambers[candidate.location.chamberId];
+function getSquadRetreatHp(squad: Critter[], cave?: Cave | null): number {
+  return Math.max(...squad.map((c) => getCritterRetreatHealthThreshold(c, cave)));
+}
+
+function prepareCritterForDeparture(cave: Cave, state: GameState, c: Critter): void {
+  if (hasAnyItems(c.cargo)) {
+    const ch = cave.chambers[c.location.chamberId];
     if (ch) {
-      addInventoryInto(ch.floorPile, candidate.cargo);
+      addInventoryInto(ch.floorPile, c.cargo);
     }
-    candidate.cargo = createEmptyInventory();
+    c.cargo = createEmptyInventory();
   }
-  if (candidate.carryingEggId) {
-    const egg = state.eggs[candidate.carryingEggId];
+  if (c.carryingEggId) {
+    const egg = state.eggs[c.carryingEggId];
     const dropCh =
-      cave.chambers[candidate.location.chamberId] ??
-      Object.values(cave.chambers).find((c) => c.excavated);
+      cave.chambers[c.location.chamberId] ??
+      Object.values(cave.chambers).find((ch) => ch.excavated);
     if (egg && dropCh) {
       egg.chamberId = dropCh.id;
       egg.nestedSlotIndex = null;
     }
-    candidate.carryingEggId = null;
+    c.carryingEggId = null;
   }
-  candidate.haulTask = null;
-  candidate.sleepingChamberId = null;
-  candidate.sleepingSlotIndex = null;
+  c.haulTask = null;
+  c.sleepingChamberId = null;
+  c.sleepingSlotIndex = null;
+}
+
+export function dispatchRegionalMission(
+  state: GameState,
+  options: DispatchRegionalMissionOptions
+): { ok: true; missionId: string } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+
+  const meta = MISSION_TYPE_META[options.type];
+  const unlock = isMissionTypeUnlocked(state, options.type);
+  if (!unlock.unlocked) {
+    return {
+      ok: false,
+      error: `${meta.label} requires discovering: ${unlock.missingFacts.join(', ')}.`
+    };
+  }
+
+  // Pick valid target node
+  let targetNodeId = options.targetNodeId ?? meta.defaultTargetNodeId;
+  let targetNode = state.world.nodes[targetNodeId];
+  if (!targetNode || !meta.allowedNodeTypes.includes(targetNode.type as MissionTypeMeta['allowedNodeTypes'][number])) {
+    const matching = Object.values(state.world.nodes).find(
+      (n) =>
+        meta.allowedNodeTypes.includes(n.type as MissionTypeMeta['allowedNodeTypes'][number]) &&
+        (!meta.requiresDiscoveredTarget || n.discovered)
+    );
+    if (!matching) {
+      return {
+        ok: false,
+        error: `No discovered ${meta.label.toLowerCase()} target yet — run a Scout mission first!`
+      };
+    }
+    targetNode = matching;
+    targetNodeId = matching.id;
+  }
+  if (meta.requiresDiscoveredTarget && !targetNode.discovered) {
+    return {
+      ok: false,
+      error: `${targetNode.name} has not been scouted yet — run a Scout mission first!`
+    };
+  }
+
+  // Pick squad (1..maxSquadSize)
+  const adults = Object.values(state.critters).filter(
+    (c) =>
+      c.caveId === cave.id &&
+      c.needs.health > 20 &&
+      c.role !== 'hatchling' &&
+      c.assignment.mode !== 'mission'
+  );
+
+  let squad: Critter[] = [];
+  if (options.critterIds && options.critterIds.length > 0) {
+    const uniqueIds = Array.from(new Set(options.critterIds)).slice(0, meta.maxSquadSize);
+    for (const cid of uniqueIds) {
+      const c = state.critters[cid];
+      if (!c || c.caveId !== cave.id || c.needs.health <= 0 || c.role === 'hatchling') {
+        return { ok: false, error: 'Selected critter is unavailable.' };
+      }
+      if (c.assignment.mode === 'mission') {
+        return { ok: false, error: `${c.name} is already out on an expedition.` };
+      }
+      if (c.needs.health <= 20) {
+        return { ok: false, error: `${c.name} is too injured for an expedition.` };
+      }
+      squad.push(c);
+    }
+  } else {
+    const candidate = adults.find((c) => c.assignment.mode === 'idle') ?? adults[0];
+    if (candidate) squad = [candidate];
+  }
+
+  if (squad.length === 0) {
+    return { ok: false, error: 'No available healthy adult critter to dispatch.' };
+  }
+
+  for (const c of squad) {
+    prepareCritterForDeparture(cave, state, c);
+  }
 
   const filterCategories =
-    options?.filterCategories && options.filterCategories.length > 0
+    options.filterCategories && options.filterCategories.length > 0
       ? [...options.filterCategories]
       : cave.forageFilter.length > 0
         ? [...cave.forageFilter]
         : [...ALL_FORAGE_CATEGORIES];
 
+  const leader = getSquadLeader(squad);
   const interactive =
-    options?.interactive !== undefined
+    options.interactive !== undefined
       ? options.interactive
-      : candidate.role === 'shaman' &&
-        hasRecognizableAuthority(candidate) &&
+      : squad.some((c) => c.role === 'shaman' && hasRecognizableAuthority(c)) &&
         !cave.shamanForageAutoPilot;
 
+  const isGather = options.type === 'gather';
   const missionId = nextId(state, 'mission');
   const mission: ActiveMission = {
     id: missionId,
-    type: 'gather',
+    type: options.type,
     originCaveId: cave.id,
-    targetNodeId: 'world_nearby_woods',
-    critterIds: [candidate.id],
+    targetNodeId,
+    critterIds: squad.map((c) => c.id),
     filterCategories,
     interactive,
     startTick: state.tick,
-    durationTicks: SURFACE_FORAGE_MAX_DURATION_TICKS,
+    durationTicks: isGather ? SURFACE_FORAGE_MAX_DURATION_TICKS : MISSION_MAX_DURATION_TICKS,
     elapsedTicks: 0,
-    nextChallengeTick: SURFACE_FORAGE_STEP_TICKS,
+    nextChallengeTick: isGather ? SURFACE_FORAGE_STEP_TICKS : MISSION_STEP_TICKS,
     encountersResolved: 0,
     collectedLoot: createEmptyInventory(),
     pendingChallenge: null,
@@ -151,48 +413,74 @@ export function dispatchSurfaceForage(
   };
 
   state.missions[missionId] = mission;
-  candidate.assignment = {
-    mode: 'mission',
-    targetId: missionId,
-    slotIndex: null
-  };
+  for (const c of squad) {
+    c.assignment = {
+      mode: 'mission',
+      targetId: missionId,
+      slotIndex: null,
+      pinned: true
+    };
+  }
 
+  const names = squad.map((c) => c.name).join(', ');
   const filterDesc =
-    filterCategories.length >= ALL_FORAGE_CATEGORIES.length
-      ? 'all supplies'
-      : filterCategories.join(', ');
+    isGather && filterCategories.length < ALL_FORAGE_CATEGORIES.length
+      ? ` (${filterCategories.join(', ')})`
+      : '';
   addLog(
     state,
     'info',
-    `${candidate.name} headed toward the cave mouth to forage (${filterDesc}).`
+    `${meta.icon} ${names} departed for ${targetNode.name} — ${meta.label}${filterDesc}.`,
+    {
+      title: `${meta.label} Expedition Launched`,
+      detail: `Squad: ${names}\nTarget: ${targetNode.name}\nLeader: ${leader.name}`,
+      focusEntity: { type: 'surface', id: 'SURFACE', label: 'Cave Mouth' }
+    }
   );
   return { ok: true, missionId };
 }
 
-function getChallengeById(id: string): ForageChallenge | undefined {
-  return SURFACE_FORAGE_TABLE.find((c) => c.id === id);
+export function dispatchSurfaceForage(
+  state: GameState,
+  critterId?: string,
+  options?: DispatchForageOptions
+): { ok: true; missionId: string } | { ok: false; error: string } {
+  return dispatchRegionalMission(state, {
+    type: 'gather',
+    targetNodeId: 'world_nearby_woods',
+    critterIds: critterId ? [critterId] : undefined,
+    filterCategories: options?.filterCategories,
+    interactive: options?.interactive
+  });
+}
+
+function getChallengeById(missionType: MissionType, id: string): ForageChallenge | undefined {
+  return getMissionTable(missionType).find((c) => c.id === id);
 }
 
 function addLootRespectingCarryBulk(
   state: GameState,
   mission: ActiveMission,
-  critter: Critter,
+  squad: Critter[],
   challenge: ForageChallenge
 ): string[] {
-  const maxBulk = getEffectiveCarryBulk(critter);
+  const maxBulk = getSquadCarryBulk(squad);
   let usedBulk = sumInventoryBulk(mission.collectedLoot);
   const gainedParts: string[] = [];
 
-  // Sort items so items matching the mission's category filter are packed first
   const itemEntries = Object.entries(challenge.items).sort(([idA], [idB]) => {
     const matchA = mission.filterCategories.some((cat) => itemHasTag(idA, cat)) ? 1 : 0;
     const matchB = mission.filterCategories.some((cat) => itemHasTag(idB, cat)) ? 1 : 0;
     return matchB - matchA;
   });
 
+  // Slight yield bonus when sending larger non-gather squads (up to +30% at 3 critters)
+  const squadYieldMult = squad.length > 1 ? 1 + (squad.length - 1) * 0.15 : 1;
+
   for (const [itemId, range] of itemEntries) {
     if (!range) continue;
-    const rolled = nextInt(state, range[0], range[1]);
+    const baseRoll = nextInt(state, range[0], range[1]);
+    const rolled = Math.max(0, Math.round(baseRoll * squadYieldMult));
     if (rolled <= 0) continue;
 
     const unitSize = getItemSize(itemId);
@@ -212,44 +500,102 @@ function resolveChallengeAttempt(
   state: GameState,
   cave: Cave,
   mission: ActiveMission,
-  leader: Critter,
+  squad: Critter[],
   challenge: ForageChallenge
 ): void {
   mission.encountersResolved += 1;
+  const leader = getSquadLeader(squad);
+  const meta = MISSION_TYPE_META[mission.type];
+  const targetNode = state.world.nodes[mission.targetNodeId];
 
-  // Use smacking if armed with a melee weapon during a wrassling challenge
-  const hasMeleeWeapon =
-    (leader.equipment.mainHand && itemHasTag(leader.equipment.mainHand, 'weapon')) ||
-    (leader.equipment.offHand && itemHasTag(leader.equipment.offHand, 'weapon'));
-  const activeDomain =
-    challenge.primaryDomain === 'wrassling' && hasMeleeWeapon
-      ? 'smacking'
-      : challenge.primaryDomain;
+  const hasMeleeWeapon = squad.some(
+    (c) =>
+      (c.equipment.mainHand && itemHasTag(c.equipment.mainHand, 'weapon') && !itemHasTag(c.equipment.mainHand, 'ranged')) ||
+      (c.equipment.offHand && itemHasTag(c.equipment.offHand, 'weapon') && !itemHasTag(c.equipment.offHand, 'ranged'))
+  );
+  const hasRangedWeapon = squad.some(
+    (c) =>
+      (c.equipment.mainHand && itemHasTag(c.equipment.mainHand, 'ranged')) ||
+      (c.equipment.offHand && itemHasTag(c.equipment.offHand, 'ranged'))
+  );
 
-  const domainSkill = getEffectiveDomainSkill(leader, activeDomain);
-  const awareness = getEffectiveTrait(leader, 'awareness', cave);
-  const bravery = getEffectiveTrait(leader, 'bravery', cave);
+  let activeDomain = challenge.primaryDomain;
+  if (activeDomain === 'wrassling' && hasMeleeWeapon) {
+    activeDomain = 'smacking';
+  } else if (mission.type === 'hunt' && hasRangedWeapon && activeDomain === 'smacking') {
+    activeDomain = 'throwing';
+  }
 
-  // Success probability scales smoothly with domain XP, awareness, and bravery vs difficulty
-  const rawScore = 52 + domainSkill * 0.65 + (awareness + bravery) * 2.2 - challenge.difficulty * 6.5;
+  // Squad scoring: strongest member skill + 18% assist from each companion
+  const skills = squad
+    .map((c) => getEffectiveDomainSkill(c, activeDomain))
+    .sort((a, b) => b - a);
+  const combinedSkill =
+    (skills[0] ?? 0) + skills.slice(1).reduce((s, val) => s + val * 0.18, 0);
+
+  const awareness = Math.max(...squad.map((c) => getEffectiveTrait(c, 'awareness', cave)));
+  const bravery = Math.max(...squad.map((c) => getEffectiveTrait(c, 'bravery', cave)));
+  const squadPowerBonus = (squad.length - 1) * (mission.type === 'thieve' || mission.type === 'scout' ? 3 : 6);
+  const repBonus = mission.type === 'extort' ? Math.min(18, cave.metrics.reputation * 0.45) : 0;
+
+  const rawScore =
+    52 +
+    combinedSkill * 0.65 +
+    (awareness + bravery) * 2.2 +
+    squadPowerBonus +
+    repBonus -
+    challenge.difficulty * 6.5;
   const successChance = Math.max(0.2, Math.min(0.95, rawScore / 100));
   const succeeded = nextRandom(state) <= successChance;
 
-  addDomainExperience(leader, activeDomain, succeeded ? 2.4 : 1.2);
-  recordWitnessedEvent(
-    state,
-    leader,
-    activeDomain,
-    challenge.witnessTag,
-    `${succeeded ? 'Succeeded' : 'Struggled'} at ${challenge.title} in Bramblewood.`
-  );
+  for (const c of squad) {
+    addDomainExperience(c, activeDomain, succeeded ? 2.4 : 1.2);
+    recordWitnessedEvent(
+      state,
+      c,
+      activeDomain,
+      challenge.witnessTag,
+      `${succeeded ? 'Succeeded' : 'Struggled'} at ${challenge.title} (${meta.label}).`
+    );
+  }
+
+  const names = squad.map((c) => c.name).join(', ');
+  const placeName = targetNode?.name ?? 'the wilds';
 
   if (succeeded) {
-    const gainedParts = addLootRespectingCarryBulk(state, mission, leader, challenge);
-    const lootSummary = gainedParts.length > 0 ? gainedParts.join(', ') : 'hands already full';
-    addLog(state, 'good', `${leader.name} ${challenge.successLog} (${lootSummary})`, {
-      title: `Foraging Encounter: ${challenge.title}`,
-      detail: `Prompt: ${challenge.clearSummary}\nTested: ${activeDomain} (Difficulty ${challenge.difficulty})\nOutcome: ${leader.name} ${challenge.successLog}\nLoot: ${lootSummary}`,
+    const extraParts: string[] = [];
+
+    // Scout reveals fog-of-war world landmarks!
+    if (mission.type === 'scout') {
+      const preferredUndiscovered = targetNode && !targetNode.discovered ? targetNode : undefined;
+      const nextUndiscovered =
+        preferredUndiscovered ??
+        Object.values(state.world.nodes).find((n) => !n.discovered);
+      if (nextUndiscovered) {
+        nextUndiscovered.discovered = true;
+        extraParts.push(`Discovered ${nextUndiscovered.name}!`);
+      }
+    }
+
+    // Apply regional consequence metrics on success
+    if (meta.revealsCaveOnSuccess) cave.revealedToOutsiders = true;
+    if (targetNode && meta.hostilityOnSuccess > 0) {
+      targetNode.hostility = Math.min(100, targetNode.hostility + meta.hostilityOnSuccess);
+      if (mission.type === 'raid') targetNode.lastRaidedDay = state.day;
+      if (mission.type === 'extort') targetNode.extortedUntilDay = state.day + 3;
+    }
+    if (meta.reputationOnSuccess > 0) {
+      cave.metrics.reputation = Math.min(100, cave.metrics.reputation + meta.reputationOnSuccess);
+    }
+    if (meta.visibilityOnSuccess > 0) {
+      cave.metrics.visibility = Math.min(100, cave.metrics.visibility + meta.visibilityOnSuccess);
+    }
+
+    const gainedParts = addLootRespectingCarryBulk(state, mission, squad, challenge);
+    const lootSummary = [...extraParts, ...gainedParts].join(', ') || 'hands already full';
+    addLog(state, 'good', `${names} ${challenge.successLog} (${lootSummary})`, {
+      title: `${meta.label}: ${challenge.title}`,
+      detail: `Target: ${placeName}\nTested: ${activeDomain} (Difficulty ${challenge.difficulty})\nOutcome: ${names} ${challenge.successLog}\nResult: ${lootSummary}`,
       focusEntity: { type: 'critter', id: leader.id, label: leader.name }
     });
 
@@ -259,10 +605,10 @@ function resolveChallengeAttempt(
         addLog(
           state,
           'discovery',
-          `Notion Sparked! Foraging inspired ${leader.name} with "${notionDef?.name ?? challenge.sparksNotionId}" — ponder it in a Shaman's Workshop!`,
+          `Notion Sparked! ${meta.label} inspired ${leader.name} with "${notionDef?.name ?? challenge.sparksNotionId}" — ponder it in a Shaman's Workshop!`,
           {
             title: `Notion Sparked: ${notionDef?.name ?? challenge.sparksNotionId}`,
-            detail: notionDef?.description ?? 'Sparked during a surface foraging encounter.',
+            detail: notionDef?.description ?? 'Sparked during an expedition.',
             focusEntity: { type: 'critter', id: leader.id, label: leader.name },
             openModal: 'mind'
           }
@@ -272,28 +618,41 @@ function resolveChallengeAttempt(
       trySparkNotionFromObservation(state, leader, challenge.witnessTag);
     }
   } else {
-    let damage = 0;
+    // Apply failure reveal/hostility
+    if (meta.revealsCaveOnFail && targetNode && targetNode.hostility >= 20) {
+      cave.revealedToOutsiders = true;
+    }
+    if (targetNode && meta.hostilityOnFail > 0) {
+      targetNode.hostility = Math.min(100, targetNode.hostility + meta.hostilityOnFail);
+    }
+
+    let totalDamage = 0;
     if (challenge.failHealthDelta[0] < 0 || challenge.failHealthDelta[1] < 0) {
       const rolledDelta = nextInt(state, challenge.failHealthDelta[0], challenge.failHealthDelta[1]);
-      const armor = getCritterArmor(leader);
-      damage = Math.max(0, Math.abs(rolledDelta) - armor * 2);
-      if (damage > 0) {
-        leader.needs.health = Math.max(8, leader.needs.health - damage);
+      // Spread damage across squad members (larger squads soften per-critter hits!)
+      const rawPerCritter = Math.ceil(Math.abs(rolledDelta) / Math.max(1, squad.length * 0.72));
+      for (const c of squad) {
+        const armor = getCritterArmor(c);
+        const dmg = Math.max(0, rawPerCritter - armor * 2);
+        if (dmg > 0) {
+          c.needs.health = Math.max(8, c.needs.health - dmg);
+          totalDamage += dmg;
+        }
       }
     }
 
     addLog(
       state,
-      damage > 0 ? 'warning' : 'info',
-      `${leader.name} ${challenge.failureLog}${damage > 0 ? ` (-${damage} HP)` : ''}`,
+      totalDamage > 0 ? 'warning' : 'info',
+      `${names} ${challenge.failureLog}${totalDamage > 0 ? ` (-${totalDamage} total HP)` : ''}`,
       {
-        title: `Foraging Encounter: ${challenge.title}`,
-        detail: `Prompt: ${challenge.clearSummary}\nTested: ${activeDomain} (Difficulty ${challenge.difficulty})\nOutcome: ${leader.name} ${challenge.failureLog}${damage > 0 ? ` (Took ${damage} damage)` : ''}`,
+        title: `${meta.label}: ${challenge.title}`,
+        detail: `Target: ${placeName}\nTested: ${activeDomain} (Difficulty ${challenge.difficulty})\nOutcome: ${names} ${challenge.failureLog}${totalDamage > 0 ? ` (Took ${totalDamage} total damage)` : ''}`,
         focusEntity: { type: 'critter', id: leader.id, label: leader.name }
       }
     );
 
-    if (challenge.sparksNotionId && damage > 0) {
+    if (challenge.sparksNotionId && totalDamage > 0) {
       if (sparkNotionIfMissing(state, challenge.sparksNotionId, leader.id, 'observation')) {
         const notionDef = NOTION_CATALOG[challenge.sparksNotionId];
         addLog(
@@ -302,7 +661,7 @@ function resolveChallengeAttempt(
           `Notion Sparked! A close brush inspired ${leader.name} with "${notionDef?.name ?? challenge.sparksNotionId}"!`,
           {
             title: `Notion Sparked: ${notionDef?.name ?? challenge.sparksNotionId}`,
-            detail: notionDef?.description ?? 'Sparked after a hazardous surface encounter.',
+            detail: notionDef?.description ?? 'Sparked after a hazardous expedition encounter.',
             focusEntity: { type: 'critter', id: leader.id, label: leader.name },
             openModal: 'mind'
           }
@@ -314,7 +673,63 @@ function resolveChallengeAttempt(
   }
 }
 
-function completeForageMission(
+function distributeLootToReturningSquad(
+  cave: Cave,
+  dropChamberId: string,
+  squad: Critter[],
+  collectedLoot: Record<string, number>
+): void {
+  const dropChamber = cave.chambers[dropChamberId];
+  const entries = Object.entries(collectedLoot).filter(([, amt]) => amt > 0);
+  if (entries.length === 0) return;
+
+  // Give each returning squad member up to their carryBulk; any overflow lands on dropChamber floor
+  const remaining: Record<string, number> = {};
+  for (const [id, amt] of entries) remaining[id] = amt;
+
+  for (const c of squad) {
+    const cap = getEffectiveCarryBulk(c);
+    let used = 0;
+    const load: Record<string, number> = {};
+    for (const [itemId] of entries) {
+      const rem = remaining[itemId] ?? 0;
+      if (rem <= 0) continue;
+      const sz = getItemSize(itemId);
+      const fit = Math.floor((cap - used) / sz);
+      const take = Math.min(rem, Math.max(0, fit));
+      if (take > 0) {
+        load[itemId] = take;
+        remaining[itemId] = rem - take;
+        used += take * sz;
+      }
+    }
+
+    if (hasAnyItems(load)) {
+      const primaryItemId = Object.keys(load)[0];
+      const dest = findNearestStorageForItem(cave, 'SURFACE', primaryItemId);
+      if (dest) {
+        c.cargo = load;
+        c.haulTask = {
+          kind: 'store_loose',
+          sourceChamberId: dropChamberId,
+          sourceSlotIndex: null,
+          destChamberId: dest.chamberId,
+          destSlotIndex: dest.slotIndex,
+          items: { ...load },
+          pickedUp: true
+        };
+      } else if (dropChamber) {
+        addInventoryInto(dropChamber.floorPile, load);
+      }
+    }
+  }
+
+  if (dropChamber && hasAnyItems(remaining)) {
+    addInventoryInto(dropChamber.floorPile, remaining);
+  }
+}
+
+function completeMission(
   state: GameState,
   cave: Cave | undefined,
   mission: ActiveMission,
@@ -324,7 +739,8 @@ function completeForageMission(
   mission.resolved = true;
   mission.pendingChallenge = null;
 
-  const leader = activeCritters[0];
+  const meta = MISSION_TYPE_META[mission.type];
+  const targetName = state.world.nodes[mission.targetNodeId]?.name ?? 'the wilds';
   const entryConn =
     cave &&
     Object.values(cave.connections).find(
@@ -335,9 +751,7 @@ function completeForageMission(
       ? entryConn.toId
       : entryConn.fromId
     : Object.keys(cave?.chambers ?? {})[0];
-  const dropChamber = cave?.chambers[entryChamberId];
 
-  // Track daily food produced for HUD food ledger
   if (cave) {
     for (const [itemId, amt] of Object.entries(mission.collectedLoot)) {
       if (amt > 0 && getItemCategory(itemId) === 'food') {
@@ -357,26 +771,11 @@ function completeForageMission(
     c.activity = 'idle';
   }
 
-  // Physically carry the entire mixed-item load in `leader.cargo` into nearest storage!
-  if (cave && hasAnyItems(mission.collectedLoot) && dropChamber) {
-    const primaryItemId = Object.keys(mission.collectedLoot)[0];
-    const dest = findNearestStorageForItem(cave, 'SURFACE', primaryItemId);
-    if (dest) {
-      leader.cargo = { ...mission.collectedLoot };
-      leader.haulTask = {
-        kind: 'store_loose',
-        sourceChamberId: dropChamber.id,
-        sourceSlotIndex: null,
-        destChamberId: dest.chamberId,
-        destSlotIndex: dest.slotIndex,
-        items: { ...mission.collectedLoot },
-        pickedUp: true
-      };
-    } else {
-      addInventoryInto(dropChamber.floorPile, mission.collectedLoot);
-    }
+  if (cave && hasAnyItems(mission.collectedLoot) && entryChamberId) {
+    distributeLootToReturningSquad(cave, entryChamberId, activeCritters, mission.collectedLoot);
   }
 
+  const names = activeCritters.map((c) => c.name).join(', ');
   const lootText = hasAnyItems(mission.collectedLoot)
     ? formatInventorySummary(mission.collectedLoot)
     : 'empty-handed';
@@ -392,15 +791,14 @@ function completeForageMission(
   addLog(
     state,
     reason === 'retreat' ? 'warning' : 'info',
-    `${leader.name} returned from Bramblewood ${reasonLabel} (${lootText}).`,
+    `${names} returned from ${targetName} (${meta.label}) ${reasonLabel} (${lootText}).`,
     {
-      title: `Foraging Expedition Returned`,
-      detail: `Forager: ${leader.name} • Encounters resolved: ${mission.encountersResolved}\nLoot carried home: ${lootText}`,
+      title: `${meta.label} Expedition Returned`,
+      detail: `Squad: ${names} • Encounters resolved: ${mission.encountersResolved}\nLoot carried home: ${lootText}`,
       focusEntity: { type: 'surface', id: 'SURFACE', label: 'Cave Mouth' }
     }
   );
 
-  // Clear any dangling event modal tied to this mission
   state.pendingEvents = state.pendingEvents.filter((ev) => ev.missionId !== mission.id);
   delete state.missions[mission.id];
 }
@@ -424,38 +822,39 @@ export function resolveMissionChoice(
     return;
   }
 
-  const leader = activeCritters[0];
-  const challenge = getChallengeById(mission.pendingChallenge.challengeId);
+  const leader = getSquadLeader(activeCritters);
+  const challenge = getChallengeById(mission.type, mission.pendingChallenge.challengeId);
   mission.pendingChallenge = null;
   addDomainExperience(leader, 'social', 1.2);
 
   if (choiceId === 'return') {
-    completeForageMission(state, cave, mission, activeCritters, 'player');
+    completeMission(state, cave, mission, activeCritters, 'player');
     return;
   }
 
   if (choiceId === 'skip') {
     addDomainExperience(leader, 'sneaking', 1.0);
-    mission.nextChallengeTick = mission.elapsedTicks + SURFACE_FORAGE_SKIP_TICKS;
+    mission.nextChallengeTick =
+      mission.elapsedTicks + (mission.type === 'gather' ? SURFACE_FORAGE_SKIP_TICKS : MISSION_SKIP_TICKS);
     addLog(
       state,
       'info',
-      `${leader.name} slipped past ${challenge?.title ?? 'a woods hazard'} and kept searching.`
+      `${leader.name} slipped past ${challenge?.title ?? 'a hazard'} and kept moving.`
     );
     return;
   }
 
   if (challenge) {
-    resolveChallengeAttempt(state, cave, mission, leader, challenge);
+    resolveChallengeAttempt(state, cave, mission, activeCritters, challenge);
   }
-  mission.nextChallengeTick = mission.elapsedTicks + SURFACE_FORAGE_STEP_TICKS;
+  mission.nextChallengeTick =
+    mission.elapsedTicks + (mission.type === 'gather' ? SURFACE_FORAGE_STEP_TICKS : MISSION_STEP_TICKS);
 
-  // Check if foray should immediately conclude after resolving the challenge
   const usedBulk = sumInventoryBulk(mission.collectedLoot);
-  if (usedBulk >= getEffectiveCarryBulk(leader)) {
-    completeForageMission(state, cave, mission, activeCritters, 'full');
-  } else if (leader.needs.health <= getCritterRetreatHealthThreshold(leader, cave)) {
-    completeForageMission(state, cave, mission, activeCritters, 'retreat');
+  if (usedBulk >= getSquadCarryBulk(activeCritters)) {
+    completeMission(state, cave, mission, activeCritters, 'full');
+  } else if (leader.needs.health <= getSquadRetreatHp(activeCritters, cave)) {
+    completeMission(state, cave, mission, activeCritters, 'retreat');
   }
 }
 
@@ -480,53 +879,52 @@ export function stepActiveMissions(state: GameState): void {
       continue;
     }
 
-    // Waiting for player decision on an interactive Shaman challenge
-    if (mission.pendingChallenge) {
-      continue;
-    }
+    if (mission.pendingChallenge) continue;
 
     const cave = state.caves[mission.originCaveId];
-    const leader = activeCritters[0];
+    const leader = getSquadLeader(activeCritters);
     if (!cave) {
-      completeForageMission(state, undefined, mission, activeCritters, 'time');
+      completeMission(state, undefined, mission, activeCritters, 'time');
       continue;
     }
 
     mission.elapsedTicks += 1;
 
-    const maxBulk = getEffectiveCarryBulk(leader);
+    const maxBulk = getSquadCarryBulk(activeCritters);
     const usedBulk = sumInventoryBulk(mission.collectedLoot);
     if (usedBulk >= maxBulk) {
-      completeForageMission(state, cave, mission, activeCritters, 'full');
+      completeMission(state, cave, mission, activeCritters, 'full');
       continue;
     }
 
-    const retreatHp = getCritterRetreatHealthThreshold(leader, cave);
-    if (leader.needs.health <= retreatHp && !mission.interactive) {
-      completeForageMission(state, cave, mission, activeCritters, 'retreat');
+    const retreatHp = getSquadRetreatHp(activeCritters, cave);
+    const lowestHp = Math.min(...activeCritters.map((c) => c.needs.health));
+    if (lowestHp <= retreatHp && !mission.interactive) {
+      completeMission(state, cave, mission, activeCritters, 'retreat');
       continue;
     }
 
     if (mission.elapsedTicks >= mission.durationTicks) {
-      completeForageMission(state, cave, mission, activeCritters, 'time');
+      completeMission(state, cave, mission, activeCritters, 'time');
       continue;
     }
 
-    if (mission.elapsedTicks < mission.nextChallengeTick) {
+    if (mission.elapsedTicks < mission.nextChallengeTick) continue;
+
+    const table = getMissionTable(mission.type);
+    if (table.length === 0) {
+      completeMission(state, cave, mission, activeCritters, 'time');
       continue;
     }
 
-    // Trigger next encounter from SURFACE_FORAGE_TABLE
-    if (SURFACE_FORAGE_TABLE.length === 0) {
-      completeForageMission(state, cave, mission, activeCritters, 'time');
-      continue;
-    }
-
-    const challenge = pickWeighted(state, SURFACE_FORAGE_TABLE);
-    const awareness = getEffectiveTrait(leader, 'awareness', cave);
-    const stealth = getDerivedStealth(leader, cave);
-    const bravery = getEffectiveTrait(leader, 'bravery', cave);
-    const rationality = getEffectiveTrait(leader, 'rationality', cave);
+    const challenge = pickWeighted(state, table);
+    const awareness = Math.max(...activeCritters.map((c) => getEffectiveTrait(c, 'awareness', cave)));
+    const stealth =
+      mission.type === 'thieve' || mission.type === 'scout'
+        ? Math.min(...activeCritters.map((c) => getDerivedStealth(c, cave)))
+        : Math.max(...activeCritters.map((c) => getDerivedStealth(c, cave)));
+    const bravery = Math.max(...activeCritters.map((c) => getEffectiveTrait(c, 'bravery', cave)));
+    const rationality = Math.min(...activeCritters.map((c) => getEffectiveTrait(c, 'rationality', cave)));
 
     const spottedClearly = awareness + nextInt(state, 0, 3) >= challenge.awarenessDifficulty;
     const stayedHidden = stealth + nextInt(state, 0, 3) >= challenge.stealthDifficulty;
@@ -534,11 +932,11 @@ export function stepActiveMissions(state: GameState): void {
       challenge.unavoidableByDefault || (challenge.riskLevel === 'high' && !stayedHidden);
 
     if (stayedHidden) {
-      addDomainExperience(leader, 'sneaking', 0.8);
+      for (const c of activeCritters) addDomainExperience(c, 'sneaking', 0.8);
     }
 
-    // Interactive Shaman choice modal!
     if (mission.interactive) {
+      const meta = MISSION_TYPE_META[mission.type];
       mission.pendingChallenge = {
         challengeId: challenge.id,
         spottedClearly,
@@ -555,7 +953,7 @@ export function stepActiveMissions(state: GameState): void {
           id: 'engage',
           label: unavoidable
             ? `⚔ Confront ${challenge.title} (Ambush!)`
-            : `🌿 Attempt ${challenge.title}`,
+            : `${meta.icon} Attempt ${challenge.title}`,
           description: `Test ${challenge.primaryDomain}`
         }
       ];
@@ -564,7 +962,7 @@ export function stepActiveMissions(state: GameState): void {
         choices.push({
           id: 'skip',
           label: '🐾 Slip Past & Keep Searching',
-          description: 'Avoid this spot and look for better foraging.'
+          description: 'Avoid this spot and look for another opening.'
         });
         if (hasAnyItems(mission.collectedLoot)) {
           choices.push({
@@ -578,7 +976,7 @@ export function stepActiveMissions(state: GameState): void {
       state.pendingEvents.push({
         id: nextId(state, 'event'),
         tick: state.tick,
-        title: `Foraging Encounter: ${spottedClearly ? challenge.title : 'Rustling in the Woods'}`,
+        title: `${meta.label} Encounter: ${spottedClearly ? challenge.title : 'Movement Ahead'}`,
         body: `${leader.name} (${Math.floor(leader.needs.health)} HP • Bulk ${usedBulk}/${maxBulk}): ${
           spottedClearly ? challenge.clearSummary : challenge.vagueSummary
         } [${rewardHint}]`,
@@ -589,30 +987,31 @@ export function stepActiveMissions(state: GameState): void {
       continue;
     }
 
-    // Autonomous critter decision logic
-    const matchesFilter = challenge.categories.some((cat) =>
-      mission.filterCategories.includes(cat)
-    );
-
-    if (!unavoidable && spottedClearly && !matchesFilter) {
-      // Observant critter skips obviously irrelevant off-filter challenge!
-      mission.nextChallengeTick = mission.elapsedTicks + SURFACE_FORAGE_SKIP_TICKS;
-      continue;
-    }
-
-    if (!unavoidable && challenge.riskLevel === 'high') {
-      // Bravery tempered by rationality governs autonomous willingness to tackle risky fights
-      const recklessDrive = bravery - rationality * 0.4;
-      const healthyEnough = leader.needs.health > retreatHp + 20;
-      const willingToFight = (bravery >= 6 && healthyEnough) || recklessDrive >= 5;
-      if (!willingToFight) {
-        addDomainExperience(leader, 'sneaking', 0.8);
+    // Autonomous category filter applies primarily to Gather foraging runs
+    if (mission.type === 'gather') {
+      const matchesFilter = challenge.categories.some((cat) =>
+        mission.filterCategories.includes(cat)
+      );
+      if (!unavoidable && spottedClearly && !matchesFilter) {
         mission.nextChallengeTick = mission.elapsedTicks + SURFACE_FORAGE_SKIP_TICKS;
         continue;
       }
     }
 
-    resolveChallengeAttempt(state, cave, mission, leader, challenge);
-    mission.nextChallengeTick = mission.elapsedTicks + SURFACE_FORAGE_STEP_TICKS;
+    if (!unavoidable && challenge.riskLevel === 'high') {
+      const recklessDrive = bravery - rationality * 0.4;
+      const healthyEnough = lowestHp > retreatHp + 20;
+      const willingToFight = (bravery >= 6 && healthyEnough) || recklessDrive >= 5;
+      if (!willingToFight) {
+        for (const c of activeCritters) addDomainExperience(c, 'sneaking', 0.8);
+        mission.nextChallengeTick =
+          mission.elapsedTicks + (mission.type === 'gather' ? SURFACE_FORAGE_SKIP_TICKS : MISSION_SKIP_TICKS);
+        continue;
+      }
+    }
+
+    resolveChallengeAttempt(state, cave, mission, activeCritters, challenge);
+    mission.nextChallengeTick =
+      mission.elapsedTicks + (mission.type === 'gather' ? SURFACE_FORAGE_STEP_TICKS : MISSION_STEP_TICKS);
   }
 }

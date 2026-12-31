@@ -390,6 +390,7 @@ function buildIntroAvatarCritter(
     maxNotions: 3,
     notionsSparked: 0,
     size: 1.0,
+    birthTick: 0,
     scaleColor: '',
     needs: { hunger: 100, energy: 100, health: 100 },
     traits: {

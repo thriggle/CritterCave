@@ -1,5 +1,6 @@
 import { COMPONENT_CATALOG } from '../data/components';
 import {
+  CLAYWORKS_INSCRIBE_COST,
   GRUB_FARM_CYCLE_TICKS,
   GRUB_FARM_YIELD_GRUBS,
   HUNGER_DRAIN_PER_TICK_ADULT,
@@ -129,6 +130,8 @@ export function createChamberSlot(
     craftingItemId: null,
     craftQueueCount: 0,
     craftProgress: 0,
+    inscribingFactId: null,
+    inscribeProgress: 0,
     lit: component === 'fire_pit',
     fuelBuffer: component === 'fire_pit' ? 100 : 0,
     autoGatherEggs: true,
@@ -225,6 +228,15 @@ export function getReservedCaveMaterialCount(
           const totalReq = unitReq * Math.max(0, slot.craftQueueCount ?? 0);
           const delivered = getItemCount(slot.deliveredMaterials, itemId);
           reserved += Math.max(0, totalReq - delivered);
+        }
+      }
+
+      if (slot.component === 'clayworks' && slot.inscribingFactId) {
+        const costMap = CLAYWORKS_INSCRIBE_COST as Record<string, number>;
+        const req = costMap[itemId] ?? 0;
+        if (req > 0) {
+          const delivered = getItemCount(slot.deliveredMaterials, itemId);
+          reserved += Math.max(0, req - delivered);
         }
       }
     }

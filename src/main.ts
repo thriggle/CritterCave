@@ -27,6 +27,7 @@ import { hitTestIntroNode, renderIntroScene } from './render/introRenderer';
 import { hitTestWorldNode, renderWorldScene } from './render/worldRenderer';
 import {
   resolveProdigyAwakeningChoice,
+  toggleAllCrittersBreeding,
   toggleCaveBreeding,
   toggleCritterBreeding
 } from './sim/breeding';
@@ -52,6 +53,7 @@ import {
 } from './sim/jobs';
 import {
   assignCritterToTarget,
+  cancelClayworksTabletInscription,
   cancelOrDismantleSlot,
   cancelSlotEquipmentCraft,
   collapseChamber,
@@ -61,6 +63,7 @@ import {
   installConnectionEnhancement,
   planFreeformChamberDig,
   planPocketChamberDig,
+  queueClayworksTabletInscription,
   queueSlotComponentBuild,
   queueSlotEquipmentCraft,
   startExpandChamberToLarge,
@@ -69,11 +72,19 @@ import {
   unequipSlotOnCritter
 } from './sim/logistics';
 import {
+  dispatchRegionalMission,
   dispatchSurfaceForage,
+  MISSION_TYPE_META,
   resolveMissionChoice,
   toggleCaveForageCategory,
   toggleShamanForageAutoPilot
 } from './sim/missions';
+import {
+  getRaidParleyOptions,
+  ParleyOption,
+  parleyWithRaid,
+  rallyDefenders
+} from './sim/raids';
 import {
   dismissShamanNotion,
   promoteNotionToIdea,
@@ -96,16 +107,28 @@ import {
   IntroLootId,
   ItemCategory,
   JobDuty,
+  MissionType,
   SelectableEntityType,
+  ALL_COGNITIVE_DOMAINS,
   TutorialPrimaryAction
 } from './types/state';
+import { patchHtmlContent } from './ui/domPatch';
 import { renderBackdropModalHtml } from './ui/eventModal';
 import { renderTopLeftHudHtml, renderTopRightHudHtml } from './ui/hud';
 import { renderInspectorHtml } from './ui/inspector';
 import {
   ActiveBottomModal,
+  DEFAULT_ROSTER_COLUMN_PREFS,
+  DEFAULT_ROSTER_SORT,
+  isCognitiveDomain,
+  isRosterSortColumn,
+  MissionBoardSelection,
   renderBottomBarHtml,
-  renderSystemModalHtml
+  renderSystemModalHtml,
+  RosterColumnPrefs,
+  RosterSortState,
+  toggleRosterDomainColumn,
+  toggleRosterSort
 } from './ui/panels';
 
 class CritterCaveApp {
@@ -120,6 +143,16 @@ class CritterCaveApp {
   };
   private activeModal: ActiveBottomModal = 'none';
   private selectedLogId: string | null = null;
+  private missionBoardSelection: MissionBoardSelection = {
+    type: 'gather',
+    targetNodeId: 'world_nearby_woods',
+    squadIds: []
+  };
+  private rosterSort: RosterSortState = { ...DEFAULT_ROSTER_SORT };
+  private rosterColumns: RosterColumnPrefs = {
+    ...DEFAULT_ROSTER_COLUMN_PREFS,
+    visibleDomains: [...DEFAULT_ROSTER_COLUMN_PREFS.visibleDomains]
+  };
   private quickStartOpen = false;
   private contemplationOpen = false;
   private audioPopoverOpen = false;
@@ -132,6 +165,7 @@ class CritterCaveApp {
   private lastFrameMs = performance.now();
   private lastAutosaveMs = performance.now();
   private isPointerDownInUi = false;
+  private pendingDeferredSync = false;
 
   // Cached HTML strings so DOM updates only happen when content actually changes
   private htmlCache: Record<string, string> = {};
@@ -197,12 +231,22 @@ class CritterCaveApp {
     overlay.addEventListener('mousedown', () => {
       this.isPointerDownInUi = true;
     });
-    window.addEventListener('mouseup', () => {
-      if (this.isPointerDownInUi) {
-        this.isPointerDownInUi = false;
-        this.syncDom(false);
-      }
-    });
+    const releasePointerInUi = (): void => {
+      if (!this.isPointerDownInUi) return;
+      this.isPointerDownInUi = false;
+      this.pendingDeferredSync = true;
+      // Wait past the current input task so the browser can finish dispatching
+      // `click` on the intact target before any deferred HUD/inspector update.
+      window.setTimeout(() => {
+        if (!this.isPointerDownInUi && this.pendingDeferredSync) {
+          this.pendingDeferredSync = false;
+          this.syncDom(false);
+        }
+      }, 0);
+    };
+    window.addEventListener('mouseup', releasePointerInUi);
+    window.addEventListener('pointercancel', releasePointerInUi);
+    window.addEventListener('blur', releasePointerInUi);
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F9') {
@@ -635,6 +679,47 @@ class CritterCaveApp {
         }
         break;
       }
+      case 'toggle-all-critter-breeding': {
+        const res = toggleAllCrittersBreeding(this.state);
+        if (!res.ok) this.lastActionError = res.error;
+        break;
+      }
+      case 'sort-roster': {
+        if (isRosterSortColumn(data.sortCol)) {
+          this.rosterSort = toggleRosterSort(this.rosterSort, data.sortCol);
+        }
+        break;
+      }
+      case 'toggle-roster-columns-picker': {
+        this.rosterColumns = {
+          ...this.rosterColumns,
+          pickerOpen: !this.rosterColumns.pickerOpen
+        };
+        break;
+      }
+      case 'toggle-roster-domain-col': {
+        if (isCognitiveDomain(data.domain)) {
+          this.rosterColumns = toggleRosterDomainColumn(this.rosterColumns, data.domain);
+          if (
+            this.rosterSort.column === `domain:${data.domain}` &&
+            !this.rosterColumns.visibleDomains.includes(data.domain)
+          ) {
+            this.rosterSort = { ...DEFAULT_ROSTER_SORT };
+          }
+        }
+        break;
+      }
+      case 'set-all-roster-domain-cols': {
+        const enableAll = data.enabled === 'true';
+        this.rosterColumns = {
+          ...this.rosterColumns,
+          visibleDomains: enableAll ? [...ALL_COGNITIVE_DOMAINS] : []
+        };
+        if (!enableAll && this.rosterSort.column.startsWith('domain:')) {
+          this.rosterSort = { ...DEFAULT_ROSTER_SORT };
+        }
+        break;
+      }
       case 'assign-workshop-apprentice': {
         const chamberId = data.chamberId;
         const slotIndex = Number(data.slotIndex);
@@ -703,6 +788,119 @@ class CritterCaveApp {
       case 'dispatch-forage': {
         const res = dispatchSurfaceForage(this.state, data.critterId);
         if (!res.ok) this.lastActionError = res.error;
+        break;
+      }
+      case 'select-mission-type': {
+        const mt = (data.missionType ?? 'gather') as MissionType;
+        if (MISSION_TYPE_META[mt]) {
+          this.missionBoardSelection = {
+            type: mt,
+            targetNodeId: MISSION_TYPE_META[mt].defaultTargetNodeId,
+            squadIds: this.missionBoardSelection.squadIds.slice(0, MISSION_TYPE_META[mt].maxSquadSize)
+          };
+        }
+        break;
+      }
+      case 'select-mission-target': {
+        if (data.nodeId) {
+          this.missionBoardSelection.targetNodeId = data.nodeId;
+        }
+        break;
+      }
+      case 'toggle-mission-squad': {
+        if (data.critterId) {
+          const maxSq = MISSION_TYPE_META[this.missionBoardSelection.type].maxSquadSize;
+          const exists = this.missionBoardSelection.squadIds.includes(data.critterId);
+          if (exists) {
+            this.missionBoardSelection.squadIds = this.missionBoardSelection.squadIds.filter(
+              (id) => id !== data.critterId
+            );
+          } else if (this.missionBoardSelection.squadIds.length < maxSq) {
+            this.missionBoardSelection.squadIds = [
+              ...this.missionBoardSelection.squadIds,
+              data.critterId
+            ];
+          } else {
+            this.lastActionError = `${MISSION_TYPE_META[this.missionBoardSelection.type].label} allows up to ${maxSq} critter(s).`;
+          }
+        }
+        break;
+      }
+      case 'dispatch-regional-mission': {
+        const mt = (data.missionType ?? this.missionBoardSelection.type) as MissionType;
+        const res = dispatchRegionalMission(this.state, {
+          type: mt,
+          targetNodeId: data.targetNodeId || this.missionBoardSelection.targetNodeId,
+          critterIds:
+            this.missionBoardSelection.squadIds.length > 0
+              ? [...this.missionBoardSelection.squadIds]
+              : undefined
+        });
+        if (!res.ok) {
+          this.lastActionError = res.error;
+        } else {
+          this.missionBoardSelection.squadIds = [];
+        }
+        break;
+      }
+      case 'inscribe-clay-tablet': {
+        if (data.chamberId && data.slotIndex !== undefined && data.factId) {
+          const res = queueClayworksTabletInscription(
+            this.state,
+            data.chamberId,
+            Number(data.slotIndex),
+            data.factId
+          );
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'cancel-clay-inscribe': {
+        if (data.chamberId && data.slotIndex !== undefined) {
+          const res = cancelClayworksTabletInscription(
+            this.state,
+            data.chamberId,
+            Number(data.slotIndex)
+          );
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'rally-defenders': {
+        const res = rallyDefenders(this.state);
+        if (!res.ok) this.lastActionError = res.error;
+        break;
+      }
+      case 'open-raid-parley': {
+        const raid = data.raidId ? this.state.raids?.[data.raidId] : undefined;
+        if (raid) {
+          const opts = getRaidParleyOptions(this.state, raid);
+          if (opts.length > 0) {
+            this.state.speed = 0;
+            this.state.pendingEvents.unshift({
+              id: `ev_parley_${raid.id}_${this.state.tick}`,
+              tick: this.state.tick,
+              title: `Parley: ${raid.label}`,
+              body: `Speaking in Crude Outsider Tongue, you hail the raiders across the cavern entrance. Choose an offer to turn them back:`,
+              tone: 'warning',
+              raidId: raid.id,
+              choices: [
+                ...opts
+                  .filter((o) => o.available)
+                  .map((o) => ({
+                    id: o.id,
+                    label: o.label,
+                    description: o.costSummary
+                  })),
+                {
+                  id: 'cancel',
+                  label: 'Break Off Talks (Keep Fighting)',
+                  description: 'Resume defending the warren.'
+                }
+              ]
+            });
+          }
+        }
         break;
       }
       case 'start-freeform-dig': {
@@ -1033,6 +1231,16 @@ class CritterCaveApp {
         const frontEvent = this.state.pendingEvents[0];
         if (data.missionId) {
           resolveMissionChoice(this.state, data.missionId, data.choiceId ?? 'engage');
+        } else if (frontEvent?.raidId) {
+          this.state.pendingEvents.shift();
+          if (data.choiceId && data.choiceId !== 'cancel') {
+            const res = parleyWithRaid(
+              this.state,
+              frontEvent.raidId,
+              data.choiceId as ParleyOption['id']
+            );
+            if (!res.ok) this.lastActionError = res.error;
+          }
         } else if (frontEvent?.prodigyCritterId) {
           resolveProdigyAwakeningChoice(
             this.state,
@@ -1246,12 +1454,13 @@ class CritterCaveApp {
     }
     if (this.htmlCache[key] !== nextHtml) {
       this.htmlCache[key] = nextHtml;
-      el.innerHTML = nextHtml;
+      patchHtmlContent(el, nextHtml);
     }
   }
 
   private syncDom(force: boolean): void {
     if (!force && this.isPointerDownInUi) return;
+    this.pendingDeferredSync = false;
 
     this.patchElement('topLeft', this.elTopLeft, renderTopLeftHudHtml(this.state));
     this.patchElement(
@@ -1279,10 +1488,19 @@ class CritterCaveApp {
       this.elBottomBar,
       renderBottomBarHtml(this.state, this.activeModal)
     );
+    this.elSystemModal.classList.toggle('roster-modal', this.activeModal === 'roster');
     this.patchElement(
       'systemModal',
       this.elSystemModal,
-      renderSystemModalHtml(this.state, this.activeModal, this.lastActionError, this.selectedLogId)
+      renderSystemModalHtml(
+        this.state,
+        this.activeModal,
+        this.lastActionError,
+        this.selectedLogId,
+        this.missionBoardSelection,
+        this.rosterSort,
+        this.rosterColumns
+      )
     );
 
     const backdropHtml = renderBackdropModalHtml(
