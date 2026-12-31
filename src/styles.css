@@ -306,6 +306,11 @@ button.btn-danger {
   color: var(--text-muted);
 }
 
+.cost-missing {
+  color: #ff7b73;
+  font-weight: 600;
+}
+
 /* Bottom Bar */
 #hud-bottom-bar {
   position: absolute;

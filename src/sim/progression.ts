@@ -1,5 +1,6 @@
 import {
   APPRENTICE_MENTOR_PONDER_BONUS,
+  DEFAULT_MAX_NOTIONS,
   DEFAULT_TABLET_DECODE_TICKS
 } from '../data/constants';
 import { itemHasTag } from '../data/items';
@@ -17,7 +18,13 @@ import {
   Critter,
   GameState
 } from '../types/state';
-import { addLog, sparkNotionIfMissing, unlockFactIfMissing } from './factory';
+import {
+  addLog,
+  sparkNotionForCritter,
+  sparkNotionIfMissing,
+  unlockFactIfMissing,
+  wipeNotionFromAllCritters
+} from './factory';
 import { sumFoodCount, sumTreasureCount } from './resources';
 import { nextId, nextRandom, pickWeighted } from './rng';
 import {
@@ -26,7 +33,20 @@ import {
   getEffectiveTrait
 } from './stats';
 
-export { sparkNotionIfMissing, unlockFactIfMissing };
+export {
+  sparkNotionForCritter,
+  sparkNotionIfMissing,
+  unlockFactIfMissing,
+  wipeNotionFromAllCritters
+};
+
+function hasOpenNotionSlot(critter: Critter): boolean {
+  return (critter.notions?.length ?? 0) < (critter.maxNotions ?? DEFAULT_MAX_NOTIONS);
+}
+
+function critterHoldsNotionDef(critter: Critter, defId: string): boolean {
+  return (critter.notions ?? []).some((n) => n.defId === defId);
+}
 
 interface TabletDefCompat {
   id: string;
@@ -80,15 +100,43 @@ export function hasFact(state: GameState, factId: string): boolean {
   return state.progression.facts.includes(factId);
 }
 
-export function isNotionAvailableToSpark(state: GameState, def: NotionDefinition): boolean {
+export function isNotionAvailableToSpark(
+  state: GameState,
+  def: NotionDefinition,
+  cave?: Cave | null
+): boolean {
   if (!def.isFlawed && def.unlocksFactId && state.progression.facts.includes(def.unlocksFactId)) {
     return false;
   }
   if (def.isFlawed && (state.progression.siftedNotionIds ?? []).includes(def.id)) {
     return false;
   }
-  if (state.progression.notions.some((n) => n.defId === def.id)) {
-    return false;
+  if (def.requiredFacts && def.requiredFacts.length > 0) {
+    for (const reqFactId of def.requiredFacts) {
+      if (!state.progression.facts.includes(reqFactId)) {
+        return false;
+      }
+    }
+  }
+  const activeCave = cave ?? state.caves[state.activeCaveId] ?? null;
+  if (def.requiredBuiltComponents && def.requiredBuiltComponents.length > 0) {
+    if (!activeCave) return false;
+    const chambers = Object.values(activeCave.chambers);
+    for (const reqComp of def.requiredBuiltComponents) {
+      const hasBuilt = chambers.some(
+        (ch) =>
+          ch.excavated &&
+          ch.slots.some((s) => s.component === reqComp && !s.buildingComponent)
+      );
+      if (!hasBuilt) return false;
+    }
+  }
+  if (def.requiresLargeChamber) {
+    if (!activeCave) return false;
+    const hasLarge = Object.values(activeCave.chambers).some(
+      (ch) => ch.excavated && ch.size === 'large'
+    );
+    if (!hasLarge) return false;
   }
   if (
     Object.values(state.progression.activeIdeas).some((idea) => {
@@ -132,11 +180,13 @@ export function trySparkNotionFromObservation(
   witnessTag: string
 ): boolean {
   if (critter.needs.health <= 0) return false;
+  if (!hasOpenNotionSlot(critter)) return false;
   const cave = state.caves[critter.caveId];
 
   const matching = Object.values(NOTION_CATALOG).filter((def) => {
     if (def.isFlawed) return false;
-    if (!isNotionAvailableToSpark(state, def)) return false;
+    if (!isNotionAvailableToSpark(state, def, cave)) return false;
+    if (critterHoldsNotionDef(critter, def.id)) return false;
     const byWitness = def.witnessTags?.includes(witnessTag) ?? false;
     const byTrigger = def.triggers?.includes(witnessTag as NotionTriggerType) ?? false;
     return byWitness || byTrigger;
@@ -159,7 +209,7 @@ export function trySparkNotionFromObservation(
   }));
 
   const picked = pickWeighted(state, weighted);
-  if (sparkNotionIfMissing(state, picked.def.id, critter.id, 'observation')) {
+  if (sparkNotionForCritter(state, critter, picked.def.id, 'observation')) {
     addLog(
       state,
       'discovery',
@@ -183,6 +233,7 @@ export function trySparkNotionFromObservation(
  */
 export function stepCritterReflection(state: GameState, critter: Critter): boolean {
   if (critter.needs.health <= 0) return false;
+  if (!hasOpenNotionSlot(critter)) return false;
   const unreflected = critter.witnessedEvents.find((ev) => !ev.reflected);
   if (!unreflected) return false;
 
@@ -193,7 +244,8 @@ export function stepCritterReflection(state: GameState, critter: Critter): boole
 
   const matching = Object.values(NOTION_CATALOG).filter((def) => {
     if (def.isFlawed) return false;
-    if (!isNotionAvailableToSpark(state, def)) return false;
+    if (!isNotionAvailableToSpark(state, def, cave)) return false;
+    if (critterHoldsNotionDef(critter, def.id)) return false;
     const tagMatch =
       (def.witnessTags?.includes(unreflected.tag) ?? false) ||
       (def.triggers?.includes(unreflected.tag as NotionTriggerType) ?? false);
@@ -223,7 +275,7 @@ export function stepCritterReflection(state: GameState, critter: Critter): boole
   });
 
   const picked = pickWeighted(state, weighted);
-  if (sparkNotionIfMissing(state, picked.def.id, critter.id, 'reflection')) {
+  if (sparkNotionForCritter(state, critter, picked.def.id, 'reflection')) {
     addLog(
       state,
       'discovery',
@@ -250,7 +302,7 @@ export function trySparkImaginedNotion(
   critter: Critter,
   preferredDomain?: CognitiveDomain
 ): { sparked: boolean; defId: string | null; isFlawed: boolean } {
-  if (critter.needs.health <= 0) {
+  if (critter.needs.health <= 0 || !hasOpenNotionSlot(critter)) {
     return { sparked: false, defId: null, isFlawed: false };
   }
   const cave = state.caves[critter.caveId];
@@ -259,13 +311,15 @@ export function trySparkImaginedNotion(
   const validCandidates = Object.values(NOTION_CATALOG).filter(
     (def) =>
       !def.isFlawed &&
-      isNotionAvailableToSpark(state, def) &&
+      isNotionAvailableToSpark(state, def, cave) &&
+      !critterHoldsNotionDef(critter, def.id) &&
       (!preferredDomain || def.primaryDomain === preferredDomain)
   );
   const flawedCandidates = Object.values(NOTION_CATALOG).filter(
     (def) =>
       Boolean(def.isFlawed) &&
-      isNotionAvailableToSpark(state, def) &&
+      isNotionAvailableToSpark(state, def, cave) &&
+      !critterHoldsNotionDef(critter, def.id) &&
       (!preferredDomain || def.primaryDomain === preferredDomain)
   );
 
@@ -310,7 +364,7 @@ export function trySparkImaginedNotion(
       }))
     ).def;
 
-    if (sparkNotionIfMissing(state, flawedPick.id, critter.id, 'imagination')) {
+    if (sparkNotionForCritter(state, critter, flawedPick.id, 'imagination')) {
       addLog(
         state,
         'discovery',
@@ -325,7 +379,7 @@ export function trySparkImaginedNotion(
       return { sparked: true, defId: flawedPick.id, isFlawed: true };
     }
   } else if (validPick) {
-    if (sparkNotionIfMissing(state, validPick.id, critter.id, 'imagination')) {
+    if (sparkNotionForCritter(state, critter, validPick.id, 'imagination')) {
       addLog(
         state,
         'discovery',
@@ -345,16 +399,26 @@ export function trySparkImaginedNotion(
 }
 
 /**
- * Promotes a sparked Notion into an active Idea queued for pondering in the Shaman's Workshop.
+ * Promotes a sparked Notion strictly from `state.critters[shamanId].notions` into an active
+ * Idea queued for pondering in the Shaman's Workshop.
  * Accepts either the Notion instance `id` (e.g. 'notion_102') or `defId` (e.g. 'grub_farm').
  */
 export function promoteNotionToIdea(
   state: GameState,
+  shamanId: string,
   notionId: string
 ): { ok: true; ideaId: string } | { ok: false; error: string } {
-  let idx = state.progression.notions.findIndex((n) => n.id === notionId);
+  const shaman = state.critters[shamanId];
+  if (!shaman || shaman.needs.health <= 0 || shaman.role !== 'shaman') {
+    return { ok: false, error: 'Only a living Shaman can ponder a Notion.' };
+  }
+  if (!Array.isArray(shaman.notions)) {
+    shaman.notions = [];
+  }
+
+  let idx = shaman.notions.findIndex((n) => n.id === notionId);
   if (idx < 0) {
-    idx = state.progression.notions.findIndex((n) => n.defId === notionId);
+    idx = shaman.notions.findIndex((n) => n.defId === notionId);
   }
 
   if (idx < 0) {
@@ -364,22 +428,22 @@ export function promoteNotionToIdea(
     if (existingIdea) {
       return { ok: false, error: 'That Notion is already being pondered in the Workshop.' };
     }
-    return { ok: false, error: 'Sparked Notion not found.' };
+    return { ok: false, error: `Sparked Notion not found in ${shaman.name}'s mind.` };
   }
 
-  const notion = state.progression.notions[idx];
+  const notion = shaman.notions[idx];
   const def = NOTION_CATALOG[notion.defId];
   if (!def) {
     return { ok: false, error: `Unknown Notion definition '${notion.defId}'.` };
   }
 
   if (!def.isFlawed && def.unlocksFactId && state.progression.facts.includes(def.unlocksFactId)) {
-    state.progression.notions.splice(idx, 1);
+    shaman.notions.splice(idx, 1);
     return { ok: false, error: `${def.name} is already a known Tribe Fact.` };
   }
 
   if (def.isFlawed && (state.progression.siftedNotionIds ?? []).includes(def.id)) {
-    state.progression.notions.splice(idx, 1);
+    shaman.notions.splice(idx, 1);
     return { ok: false, error: `${def.name} has already been tested and sifted out.` };
   }
 
@@ -392,29 +456,67 @@ export function promoteNotionToIdea(
     return false;
   });
   if (alreadyQueued) {
-    state.progression.notions.splice(idx, 1);
+    shaman.notions.splice(idx, 1);
     return { ok: false, error: `${def.name} is already queued as an Active Idea.` };
   }
 
-  const shaman = Object.values(state.critters).find(
-    (c) => c.needs.health > 0 && c.role === 'shaman'
-  );
   const ideaId = nextId(state, 'idea');
 
-  state.progression.notions.splice(idx, 1);
+  shaman.notions.splice(idx, 1);
   state.progression.activeIdeas[ideaId] = {
     defId: notion.defId,
     progress: 0,
     requiredProgress: Math.max(1, def.ponderTicks),
-    assignedShamanId: shaman?.id ?? null
+    assignedShamanId: shamanId
   };
 
   addLog(
     state,
     'info',
-    `Queued "${def.name}" as an Active Idea—assign your Shaman to a Shaman's Workshop to ponder it!`
+    `${shaman.name} queued "${def.name}" as an Active Idea—assign ${shaman.name} to a Shaman's Workshop to ponder it!`
   );
   return { ok: true, ideaId };
+}
+
+/**
+ * Dismisses a Notion from a Shaman's contemplation slots without pondering it,
+ * immediately freeing that slot for new notions or transfers.
+ */
+export function dismissShamanNotion(
+  state: GameState,
+  shamanId: string,
+  notionId: string
+): { ok: true; defId: string } | { ok: false; error: string } {
+  const shaman = state.critters[shamanId];
+  if (!shaman || shaman.needs.health <= 0 || shaman.role !== 'shaman') {
+    return { ok: false, error: 'Shaman unavailable.' };
+  }
+  if (!Array.isArray(shaman.notions)) {
+    shaman.notions = [];
+  }
+
+  let idx = shaman.notions.findIndex((n) => n.id === notionId);
+  if (idx < 0) {
+    idx = shaman.notions.findIndex((n) => n.defId === notionId);
+  }
+  if (idx < 0) {
+    return { ok: false, error: `Notion not found in ${shaman.name}'s mind.` };
+  }
+
+  const [removed] = shaman.notions.splice(idx, 1);
+  const def = NOTION_CATALOG[removed.defId];
+  addLog(
+    state,
+    'info',
+    `${shaman.name} dismissed the notion "${def?.name ?? removed.defId}".`,
+    {
+      title: `Notion Dismissed: ${def?.name ?? removed.defId}`,
+      detail: `${shaman.name} set aside "${def?.name ?? removed.defId}", freeing a contemplation slot.`,
+      focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
+      openModal: 'mind'
+    }
+  );
+  return { ok: true, defId: removed.defId };
 }
 
 /**
@@ -546,10 +648,8 @@ export function advanceWorkshopWork(
         if (!state.progression.siftedNotionIds.includes(notionDef.id)) {
           state.progression.siftedNotionIds.push(notionDef.id);
         }
-        // Remove any duplicate sparked instances
-        state.progression.notions = state.progression.notions.filter(
-          (n) => n.defId !== notionDef.id
-        );
+        // Wipe matching misconception from all critters and cancel in-flight transfers
+        wipeNotionFromAllCritters(state, notionDef.id);
 
         const targetDomain = notionDef.primaryDomain ?? 'arcane';
         addDomainExperience(shaman, targetDomain, 4.5);
@@ -572,6 +672,7 @@ export function advanceWorkshopWork(
       } else {
         const factId = notionDef?.unlocksFactId ?? idea.defId;
         pruneAlreadyUnlockedActiveIdeas(state);
+        wipeNotionFromAllCritters(state, notionDef?.id ?? idea.defId);
         unlockFactIfMissing(state, factId);
         if (notionDef?.primaryDomain) {
           addDomainExperience(shaman, notionDef.primaryDomain, 3.0);
@@ -657,8 +758,11 @@ export function stepNotionSparking(state: GameState): void {
   );
   if (livingCritters.length === 0) return;
 
-  // 1. Downtime Reflection pass for critters currently resting, sleeping, or idle
-  for (const critter of livingCritters) {
+  const eligibleCritters = livingCritters.filter((c) => hasOpenNotionSlot(c));
+  if (eligibleCritters.length === 0) return;
+
+  // 1. Downtime Reflection pass for eligible critters currently resting, sleeping, or idle
+  for (const critter of eligibleCritters) {
     const inDowntime =
       critter.activity === 'idle' ||
       critter.activity === 'sleeping_bed' ||
@@ -703,7 +807,7 @@ export function stepNotionSparking(state: GameState): void {
 
   for (const def of Object.values(NOTION_CATALOG)) {
     if (def.isFlawed) continue;
-    if (!isNotionAvailableToSpark(state, def)) continue;
+    if (!isNotionAvailableToSpark(state, def, cave)) continue;
 
     const triggers = def.triggers ?? [];
     let contextBoost = 0;
@@ -765,23 +869,28 @@ export function stepNotionSparking(state: GameState): void {
       selfReflection: def.traitWeights?.selfReflection ?? 1
     };
 
-    let bestCritter = livingCritters[0];
+    let bestCritter: Critter | null = null;
     let bestScore = -1;
     let totalTraitScore = 0;
+    let candidateThinkerCount = 0;
 
-    for (const c of livingCritters) {
+    for (const c of eligibleCritters) {
+      if (critterHoldsNotionDef(c, def.id)) continue;
       const score =
         getEffectiveTrait(c, 'imagination', cave) * tw.imagination +
         getEffectiveTrait(c, 'awareness', cave) * tw.awareness +
         getEffectiveTrait(c, 'selfReflection', cave) * tw.selfReflection;
       totalTraitScore += score;
+      candidateThinkerCount += 1;
       if (score > bestScore) {
         bestScore = score;
         bestCritter = c;
       }
     }
 
-    const avgTraitBoost = (totalTraitScore / livingCritters.length) * 0.45;
+    if (!bestCritter || candidateThinkerCount === 0) continue;
+
+    const avgTraitBoost = (totalTraitScore / candidateThinkerCount) * 0.45;
     const baseWeight = def.baseWeight ?? 3;
     const weight = Math.max(0.5, baseWeight + avgTraitBoost + contextBoost);
 
@@ -796,14 +905,14 @@ export function stepNotionSparking(state: GameState): void {
   if (weightedCandidates.length === 0) return;
 
   const avgMentalSum =
-    livingCritters.reduce(
+    eligibleCritters.reduce(
       (acc, c) =>
         acc +
         getEffectiveTrait(c, 'imagination', cave) +
         getEffectiveTrait(c, 'awareness', cave) +
         getEffectiveTrait(c, 'selfReflection', cave),
       0
-    ) / livingCritters.length;
+    ) / eligibleCritters.length;
   const mentalFactor = Math.max(0.5, avgMentalSum / 18);
   const hasUrgentNeed = weightedCandidates.some((c) => c.urgent);
   const sparkProbability = Math.min(
@@ -821,7 +930,10 @@ export function stepNotionSparking(state: GameState): void {
   const imagWeight = picked.def.traitWeights?.imagination ?? 0.5;
   if (!picked.urgent && imagWeight >= 0.4) {
     const flawedPool = Object.values(NOTION_CATALOG).filter(
-      (d) => d.isFlawed && isNotionAvailableToSpark(state, d)
+      (d) =>
+        d.isFlawed &&
+        isNotionAvailableToSpark(state, d, cave) &&
+        !critterHoldsNotionDef(thinker, d.id)
     );
     if (flawedPool.length > 0) {
       const flawedChance = computeFlawedImaginationChance(thinker, targetDomain, cave);
@@ -835,7 +947,7 @@ export function stepNotionSparking(state: GameState): void {
           }))
         ).def;
 
-        if (sparkNotionIfMissing(state, chosenFlawed.id, thinker.id, 'imagination')) {
+        if (sparkNotionForCritter(state, thinker, chosenFlawed.id, 'imagination')) {
           addLog(
             state,
             'discovery',
@@ -848,7 +960,7 @@ export function stepNotionSparking(state: GameState): void {
   }
 
   const source = picked.urgent ? 'observation' : 'imagination';
-  if (sparkNotionIfMissing(state, picked.def.id, thinker.id, source)) {
+  if (sparkNotionForCritter(state, thinker, picked.def.id, source)) {
     addLog(
       state,
       'discovery',

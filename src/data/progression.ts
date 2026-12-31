@@ -1,4 +1,4 @@
-import { CognitiveDomain } from '../types/state';
+import { CognitiveDomain, ComponentType } from '../types/state';
 import rawProgressionCatalog from './catalog/progression.json';
 
 export type NotionTriggerType =
@@ -26,6 +26,9 @@ export interface NotionDefinition {
   description: string;
   unlocksFactId: string;
   ponderTicks: number;
+  requiredFacts?: string[];
+  requiredBuiltComponents?: ComponentType[];
+  requiresLargeChamber?: boolean;
   triggers?: NotionTriggerType[];
   witnessTags?: string[];
   primaryDomain?: CognitiveDomain;

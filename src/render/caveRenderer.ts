@@ -35,6 +35,7 @@ import {
   SelectableEntityType
 } from '../types/state';
 import { CanvasHost } from './canvasHost';
+import { getRecoloredSprite } from './spriteTint';
 
 export interface DigInteractionTool {
   mode: 'none' | 'freeform_dig' | 'cross_tunnel';
@@ -101,6 +102,39 @@ const COMPONENT_FALLBACKS: Record<
   clayworks: { primary: '#b5694c', accent: '#f0b698', glow: '#e07a52', glowRadius: 16 },
   armory: { primary: '#758296', accent: '#dce6f5', glow: '#95a7c2', glowRadius: 14 }
 };
+
+const PRE_EQUIPPED_SPRITE_PATHS = new Set<string>([
+  './assets/sprites/critters/critter_sleep.png',
+  './assets/sprites/critters/critter_shaman.png',
+  './assets/sprites/critters/critter_scout.png',
+  './assets/sprites/critters/critter_guard.png',
+  './assets/sprites/critters/critter_base_dig.png',
+  './assets/sprites/critters/critter_base_haul.png'
+]);
+
+function resolveCritterSpritePath(
+  critter: Critter,
+  fallbackPath: string | null | undefined
+): string | null {
+  if (critter.activity === 'sleeping_bed' || critter.activity === 'sleeping_floor') {
+    return './assets/sprites/critters/critter_sleep.png';
+  }
+  if (critter.archetype === 'base') {
+    if (critter.role === 'shaman') return './assets/sprites/critters/critter_shaman.png';
+    if (critter.equipment.body === 'moss_cloak') return './assets/sprites/critters/critter_scout.png';
+    if (
+      critter.equipment.mainHand === 'wooden_spear' ||
+      critter.equipment.offHand === 'bark_buckler'
+    ) {
+      return './assets/sprites/critters/critter_guard.png';
+    }
+    if (critter.equipment.mainHand === 'stone_pick' || critter.activity === 'digging') {
+      return './assets/sprites/critters/critter_base_dig.png';
+    }
+    if (hasAnyItems(critter.cargo)) return './assets/sprites/critters/critter_base_haul.png';
+  }
+  return fallbackPath ?? null;
+}
 
 const spriteImageCache = new Map<string, HTMLImageElement>();
 
@@ -845,20 +879,27 @@ function drawChamberNode(
     // Un-nested floor eggs resting directly on bare chamber stone (distinct from nestled cradle eggs)
     const looseFloorEggs = eggsHere.filter((e) => e.nestedSlotIndex === null);
     if (looseFloorEggs.length > 0) {
+      const eggImg = getOptionalSpriteImage('./assets/sprites/eggs/egg_base.png');
       looseFloorEggs.slice(0, 5).forEach((egg, i) => {
         const ex = x - rx * 0.55 + i * 11.5;
         const ey = y + ry * 0.52;
-        ctx.save();
-        ctx.rotate((i % 2 === 0 ? -1 : 1) * 0.12);
-        ctx.restore();
+        const rot = (i % 2 === 0 ? -1 : 1) * 0.22;
 
-        ctx.beginPath();
-        ctx.ellipse(ex, ey, 4.1, 5.2, (i % 2 === 0 ? -1 : 1) * 0.22, 0, Math.PI * 2);
-        ctx.fillStyle = egg.starterProtected ? '#fff3d6' : '#dce6f2';
-        ctx.fill();
-        ctx.strokeStyle = egg.starterProtected ? '#6e573b' : '#526880';
-        ctx.lineWidth = 1.1;
-        ctx.stroke();
+        if (eggImg) {
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.rotate(rot);
+          ctx.drawImage(eggImg, -5.8, -6.6, 11.6, 13.2);
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, 4.1, 5.2, rot, 0, Math.PI * 2);
+          ctx.fillStyle = egg.starterProtected ? '#fff3d6' : '#dce6f2';
+          ctx.fill();
+          ctx.strokeStyle = egg.starterProtected ? '#6e573b' : '#526880';
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
 
         // Mottled lineage spots when Shell Mottling & Cycle Lore is discovered
         if (knowsShellHeraldry && egg.lineageImprint) {
@@ -984,7 +1025,11 @@ function drawSlotIcon(
     ctx.fill();
   }
 
-  const spriteImg = getOptionalSpriteImage(spec?.spritePath);
+  const resolvedSpritePath =
+    type === 'fire_pit' && !isLit && spec?.spritePath
+      ? './assets/sprites/components/fire_pit_unlit.png'
+      : spec?.spritePath;
+  const spriteImg = getOptionalSpriteImage(resolvedSpritePath);
   if (spriteImg) {
     ctx.drawImage(spriteImg, -14, -14, 28, 28);
     ctx.restore();
@@ -1117,17 +1162,22 @@ function drawSlotIcon(
       ctx.fill();
 
       // Tiny nestled eggs inside the cradle when occupied
+      const eggImg = getOptionalSpriteImage('./assets/sprites/eggs/egg_base.png');
       const count = Math.min(4, eggsHere.length);
       for (let i = 0; i < count; i++) {
         const egg = eggsHere[i];
         const ex = (i - (count - 1) / 2) * 4.6;
-        ctx.beginPath();
-        ctx.ellipse(ex, 0.4, 2.4, 3.3, 0, 0, Math.PI * 2);
-        ctx.fillStyle = '#fff9e6';
-        ctx.fill();
-        ctx.strokeStyle = '#755836';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
+        if (eggImg) {
+          ctx.drawImage(eggImg, ex - 3.6, -4.0, 7.2, 8.2);
+        } else {
+          ctx.beginPath();
+          ctx.ellipse(ex, 0.4, 2.4, 3.3, 0, 0, Math.PI * 2);
+          ctx.fillStyle = '#fff9e6';
+          ctx.fill();
+          ctx.strokeStyle = '#755836';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
 
         if (knowsShellHeraldry && egg?.lineageImprint) {
           ctx.fillStyle = egg.lineageImprint.scaleColor;
@@ -1237,10 +1287,20 @@ export function drawCritterSprite(
     ctx.stroke();
   }
 
-  const spriteImg = getOptionalSpriteImage(spec?.spritePath);
+  const spritePath = resolveCritterSpritePath(critter, spec?.spritePath);
+  const spriteImg = getOptionalSpriteImage(spritePath);
+  const isPreEquippedSprite = Boolean(
+    spriteImg && spritePath && PRE_EQUIPPED_SPRITE_PATHS.has(spritePath)
+  );
   if (spriteImg) {
-    drawBodyEquipmentBack(ctx, x, y, r, scale, critter.equipment.body);
-    ctx.drawImage(spriteImg, x - r * 1.4, y - r * 1.4, r * 2.8, r * 2.8);
+    if (!isPreEquippedSprite) {
+      drawBodyEquipmentBack(ctx, x, y, r, scale, critter.equipment.body);
+    }
+    const drawable =
+      spritePath && critter.scaleColor
+        ? getRecoloredSprite(spriteImg, spritePath, critter.scaleColor)
+        : spriteImg;
+    ctx.drawImage(drawable, x - r * 1.4, y - r * 1.4, r * 2.8, r * 2.8);
   } else {
     // Draped body cloak / mantle behind critter silhouette
     drawBodyEquipmentBack(ctx, x, y, r, scale, critter.equipment.body);
@@ -1279,8 +1339,8 @@ export function drawCritterSprite(
     ctx.stroke();
   }
 
-  // Shaman hood crest (when not wearing an explicit head helm/cap, or layered cleanly beneath)
-  if (critter.role === 'shaman' && !critter.equipment.head) {
+  // Shaman hood crest (when not wearing an explicit head helm/cap or using a pre-baked sprite)
+  if (!isPreEquippedSprite && critter.role === 'shaman' && !critter.equipment.head) {
     ctx.beginPath();
     ctx.moveTo(x - 5.2 * scale, y - r * 0.72);
     ctx.lineTo(x, y - r - 6.5 * scale);
@@ -1308,7 +1368,9 @@ export function drawCritterSprite(
   }
 
   // Equipped hats/helms/headdresses, shields, staffs, tools, sacks, and 1H/2H weapons
-  drawEquippedGearOverlays(ctx, x, y, r, scale, critter.equipment);
+  if (!isPreEquippedSprite) {
+    drawEquippedGearOverlays(ctx, x, y, r, scale, critter.equipment);
+  }
 
   // Physically carried floor Egg en route to an Egg Nest
   if (critter.carryingEggId) {
@@ -1323,8 +1385,11 @@ export function drawCritterSprite(
     ctx.stroke();
   }
 
-  // Physically carried mixed-item cargo bundle badge
-  if (hasAnyItems(critter.cargo)) {
+  // Physically carried mixed-item cargo bundle badge (skip when hauling sprite already shows basket)
+  if (
+    hasAnyItems(critter.cargo) &&
+    !(spriteImg && spritePath === './assets/sprites/critters/critter_base_haul.png')
+  ) {
     const primaryItem = Object.keys(critter.cargo).find((id) => critter.cargo[id] > 0) ?? 'stone';
     const primaryCat = getItemCategory(primaryItem);
     const cargoSpec =

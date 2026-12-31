@@ -45,6 +45,7 @@ import {
   stepIntroTravel
 } from './sim/intro';
 import {
+  getShamanContemplationCandidates,
   selectShamanContemplationNotion,
   setCaveAutoForageThreshold,
   toggleCritterJobDuty
@@ -53,6 +54,8 @@ import {
   assignCritterToTarget,
   cancelOrDismantleSlot,
   cancelSlotEquipmentCraft,
+  collapseChamber,
+  collapseTunnel,
   connectExistingChambers,
   equipItemOnCritter,
   installConnectionEnhancement,
@@ -71,7 +74,11 @@ import {
   toggleCaveForageCategory,
   toggleShamanForageAutoPilot
 } from './sim/missions';
-import { promoteNotionToIdea, startTabletDecoding } from './sim/progression';
+import {
+  dismissShamanNotion,
+  promoteNotionToIdea,
+  startTabletDecoding
+} from './sim/progression';
 import { isMentallyGifted } from './sim/stats';
 import {
   dismissActiveTutorialPrompt,
@@ -118,6 +125,7 @@ class CritterCaveApp {
   private audioPopoverOpen = false;
   private draftSelection: IntroLootId[] = ['grub_spores', 'ember_jar'];
   private lastActionError: string | null = null;
+  private pendingCollapseChamberId: string | null = null;
   private lastAutosaveLabel = 'not yet';
 
   private accumulatorSec = 0;
@@ -153,6 +161,7 @@ class CritterCaveApp {
         this.state = next;
         audioManager.resetDeltas(this.state);
         this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        this.pendingCollapseChamberId = null;
         this.syncDom(true);
       },
       notifyStateChanged: () => {
@@ -223,6 +232,8 @@ class CritterCaveApp {
           this.audioPopoverOpen = false;
         } else if (this.digTool.mode !== 'none') {
           this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        } else if (this.pendingCollapseChamberId !== null) {
+          this.pendingCollapseChamberId = null;
         } else if (this.state.tutorial?.activePrompt) {
           dismissActiveTutorialPrompt(this.state);
         } else if (this.contemplationOpen) {
@@ -378,6 +389,7 @@ class CritterCaveApp {
         audioManager.resetDeltas(this.state);
         this.quickStartOpen = false;
         this.audioPopoverOpen = false;
+        this.pendingCollapseChamberId = null;
         break;
       }
       case 'intro-move': {
@@ -423,6 +435,7 @@ class CritterCaveApp {
       case 'toggle-view': {
         this.state.activeView = this.state.activeView === 'cave' ? 'world' : 'cave';
         this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        this.pendingCollapseChamberId = null;
         audioManager.playUiTap();
         break;
       }
@@ -464,15 +477,30 @@ class CritterCaveApp {
         if (eType && eId) {
           this.state.activeView = eType === 'worldNode' ? 'world' : 'cave';
           this.state.selectedEntity = { type: eType, id: eId };
+          this.pendingCollapseChamberId = null;
           this.activeModal = 'none';
           this.selectedLogId = null;
         }
         break;
       }
       case 'ponder-notion': {
-        if (data.notionId) {
-          const res = promoteNotionToIdea(this.state, data.notionId);
+        if (data.notionId && data.shamanId) {
+          const res = promoteNotionToIdea(this.state, data.shamanId, data.notionId);
           if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'dismiss-notion': {
+        if (data.notionId && data.shamanId) {
+          const res = dismissShamanNotion(this.state, data.shamanId, data.notionId);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else if (
+            this.contemplationOpen &&
+            !getShamanContemplationCandidates(this.state, 3)
+          ) {
+            this.contemplationOpen = false;
+          }
         }
         break;
       }
@@ -660,12 +688,14 @@ class CritterCaveApp {
         const firstId = Object.keys(cave?.chambers ?? {})[0];
         if (firstId) {
           this.state.selectedEntity = { type: 'chamber', id: firstId };
+          this.pendingCollapseChamberId = null;
         }
         break;
       }
       case 'focus-critter': {
         if (data.critterId) {
           this.state.selectedEntity = { type: 'critter', id: data.critterId };
+          this.pendingCollapseChamberId = null;
           this.activeModal = 'none';
         }
         break;
@@ -677,6 +707,7 @@ class CritterCaveApp {
       }
       case 'start-freeform-dig': {
         if (data.chamberId) {
+          this.pendingCollapseChamberId = null;
           this.digTool = {
             mode: 'freeform_dig',
             originChamberId: data.chamberId,
@@ -699,6 +730,7 @@ class CritterCaveApp {
       }
       case 'start-cross-tunnel': {
         if (data.chamberId) {
+          this.pendingCollapseChamberId = null;
           this.digTool = {
             mode: 'cross_tunnel',
             originChamberId: data.chamberId,
@@ -845,6 +877,53 @@ class CritterCaveApp {
           const res = cancelSlotEquipmentCraft(this.state, chamberId, slotIndex);
           if (!res.ok) this.lastActionError = res.error;
         }
+        break;
+      }
+      case 'collapse-tunnel': {
+        if (data.connectionId) {
+          const res = collapseTunnel(this.state, data.connectionId);
+          if (!res.ok) this.lastActionError = res.error;
+          else audioManager.playUiTap();
+        }
+        break;
+      }
+      case 'collapse-chamber': {
+        if (data.chamberId) {
+          const res = collapseChamber(this.state, data.chamberId);
+          if (res.ok) {
+            this.pendingCollapseChamberId = null;
+            if (this.digTool.originChamberId === data.chamberId) {
+              this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+            }
+            audioManager.playUiTap();
+          } else if (res.requiresConfirmation) {
+            this.pendingCollapseChamberId = data.chamberId;
+          } else {
+            this.pendingCollapseChamberId = null;
+            this.lastActionError = res.error;
+          }
+        }
+        break;
+      }
+      case 'confirm-collapse-chamber': {
+        if (data.chamberId) {
+          const res = collapseChamber(this.state, data.chamberId, {
+            forceDestroyLooseItems: true
+          });
+          this.pendingCollapseChamberId = null;
+          if (res.ok) {
+            if (this.digTool.originChamberId === data.chamberId) {
+              this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+            }
+            audioManager.playUiTap();
+          } else {
+            this.lastActionError = res.error;
+          }
+        }
+        break;
+      }
+      case 'cancel-collapse-chamber': {
+        this.pendingCollapseChamberId = null;
         break;
       }
       case 'install-connection-enhancement': {
@@ -1040,6 +1119,7 @@ class CritterCaveApp {
 
   private handleCanvasClick(worldPos: Point2D): void {
     this.lastActionError = null;
+    this.pendingCollapseChamberId = null;
 
     if (this.state.phase === 'intro' && this.state.intro) {
       const hitNodeId = hitTestIntroNode(this.state.intro, worldPos);
@@ -1140,6 +1220,7 @@ class CritterCaveApp {
     this.state = res.saveFile.state;
     audioManager.resetDeltas(this.state);
     this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+    this.pendingCollapseChamberId = null;
     this.activeModal = 'none';
     this.quickStartOpen = false;
     this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
@@ -1186,7 +1267,12 @@ class CritterCaveApp {
     this.patchElement(
       'inspector',
       this.elInspector,
-      renderInspectorHtml(this.state, this.digTool, this.lastActionError)
+      renderInspectorHtml(
+        this.state,
+        this.digTool,
+        this.lastActionError,
+        this.pendingCollapseChamberId
+      )
     );
     this.patchElement(
       'bottomBar',

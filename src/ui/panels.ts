@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_NOTIONS, NOTION_TRANSFER_TICKS } from '../data/constants';
 import { INCUBATION_RULE_DEFS, IncubationRuleDef } from '../data/incubation';
 import { FACT_CATALOG, NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
 import { getVisualSpec } from '../data/visuals';
@@ -66,7 +67,13 @@ export function renderBottomBarHtml(
   if (state.phase !== 'playing') return '';
 
   const latestLog = state.eventLog[0];
-  const notionCount = state.progression.notions.length;
+  const livingCaveCritters = Object.values(state.critters).filter(
+    (c) => c.caveId === state.activeCaveId && c.needs.health > 0
+  );
+  const notionCount = livingCaveCritters.reduce(
+    (sum, c) => sum + (c.notions?.length ?? 0),
+    0
+  );
   const ideaCount = Object.keys(state.progression.activeIdeas).length;
   const missionCount = Object.values(state.missions).filter((m) => !m.resolved).length;
   const critterCount = Object.values(state.critters).filter((c) => c.needs.health > 0).length;
@@ -135,47 +142,132 @@ export function renderSystemModalHtml(
       return Boolean(slot && slot.component === 'shaman_workshop' && !slot.buildingComponent);
     });
 
-    // Column 1: Sparked Notions
-    const notionsHtml =
-      state.progression.notions.length === 0
-        ? `<div class="section-card"><div class="small-note">No unpondered Notions sparked yet. Explore, forage, and expand your warren to spark fresh Notions!</div></div>`
-        : state.progression.notions
-            .map((n) => {
-              const def = NOTION_CATALOG[n.defId];
-              const targetFact =
-                def && !def.isFlawed && def.unlocksFactId
-                  ? FACT_CATALOG[def.unlocksFactId]
-                  : undefined;
-              const sparker = n.sparkedByCritterId
-                ? state.critters[n.sparkedByCritterId]
-                : undefined;
-              const sourceBadge =
-                n.source === 'reflection'
-                  ? '💭 Reflected'
-                  : n.source === 'imagination'
-                    ? '✨ Imagined'
-                    : '👁 Observed';
-              const outcomeText = targetFact
-                ? `Unlocks: <strong>${targetFact.name}</strong>`
-                : `Unlocks: <strong>Untested Hunch (Sift in Workshop)</strong>`;
+    // Column 1: Per-Shaman Contemplation Slots & Unreported Critter Notions
+    const livingShamans = Object.values(state.critters).filter(
+      (c) => c.caveId === state.activeCaveId && c.needs.health > 0 && c.role === 'shaman'
+    );
+    const totalShamanNotions = livingShamans.reduce(
+      (sum, s) => sum + (s.notions?.length ?? 0),
+      0
+    );
+    const activeTransfers = cave?.notionTransfers ?? [];
+
+    const renderSourceBadge = (source?: string): string =>
+      source === 'reflection'
+        ? '💭 Reflected'
+        : source === 'imagination'
+          ? '✨ Imagined'
+          : '👁 Observed';
+
+    const shamanNotionsHtml =
+      livingShamans.length === 0
+        ? `<div class="section-card"><div class="small-note">No living Shaman available to hold contemplation notions.</div></div>`
+        : livingShamans
+            .map((shaman) => {
+              const sNotions = shaman.notions ?? [];
+              const maxSlots = shaman.maxNotions ?? DEFAULT_MAX_NOTIONS;
+              const cardsHtml =
+                sNotions.length === 0
+                  ? `<div class="small-note">No notions held yet. Other critters will convey sparked notions here when a Shaman's Workshop is built.</div>`
+                  : sNotions
+                      .map((n) => {
+                        const def = NOTION_CATALOG[n.defId];
+                        const targetFact =
+                          def && !def.isFlawed && def.unlocksFactId
+                            ? FACT_CATALOG[def.unlocksFactId]
+                            : undefined;
+                        const sparker = n.sparkedByCritterId
+                          ? state.critters[n.sparkedByCritterId]
+                          : undefined;
+                        const sourceBadge = renderSourceBadge(n.source);
+                        const outcomeText = targetFact
+                          ? `Unlocks: <strong>${targetFact.name}</strong>`
+                          : `Unlocks: <strong>Untested Hunch (Sift in Workshop)</strong>`;
+                        return `
+                          <div class="section-card" style="margin-top:6px;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                              <span style="font-weight:700;color:#ffe29a;">${def?.name ?? n.defId}</span>
+                              <span class="badge">${sourceBadge} • ${def?.ponderTicks ?? 300}t</span>
+                            </div>
+                            <div class="small-note">${def?.description ?? ''}</div>
+                            <div class="small-note" style="color:#c8f0be;">
+                              ${outcomeText}${sparker && sparker.id !== shaman.id ? ` • ${sparker.name}` : ''}
+                            </div>
+                            <div class="control-row" style="margin-top:2px;gap:6px;">
+                              <button
+                                data-action="ponder-notion"
+                                data-shaman-id="${shaman.id}"
+                                data-notion-id="${n.id}"
+                                class="btn-primary"
+                              >
+                                Ponder in Workshop
+                              </button>
+                              <button
+                                data-action="dismiss-notion"
+                                data-shaman-id="${shaman.id}"
+                                data-notion-id="${n.id}"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('');
+              return `
+                <div class="section-card" style="border-color:rgba(240,190,99,0.35);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <span style="font-weight:700;color:#ffdca3;">${shaman.name}</span>
+                    <span class="badge ${sNotions.length >= maxSlots ? 'badge-neg' : 'badge-pos'}">${sNotions.length} / ${maxSlots} slots</span>
+                  </div>
+                  ${cardsHtml}
+                </div>
+              `;
+            })
+            .join('');
+
+    const unreportedCritters = Object.values(state.critters).filter(
+      (c) =>
+        c.caveId === state.activeCaveId &&
+        c.needs.health > 0 &&
+        c.role !== 'shaman' &&
+        (c.notions?.length ?? 0) > 0
+    );
+    const totalUnreportedNotions = unreportedCritters.reduce(
+      (sum, c) => sum + (c.notions?.length ?? 0),
+      0
+    );
+    const unreportedHtml =
+      unreportedCritters.length === 0
+        ? `<div class="section-card"><div class="small-note">No non-Shaman critters are currently holding unreported notions.</div></div>`
+        : unreportedCritters
+            .map((critter) => {
+              const maxSlots = critter.maxNotions ?? DEFAULT_MAX_NOTIONS;
+              const itemsHtml = (critter.notions ?? [])
+                .map((n) => {
+                  const def = NOTION_CATALOG[n.defId];
+                  const transfer = activeTransfers.find(
+                    (t) => t.submitterId === critter.id && t.notionInstanceId === n.id
+                  );
+                  const targetShaman = transfer ? state.critters[transfer.shamanId] : undefined;
+                  const statusBadge = transfer
+                    ? `<span class="badge badge-pos" style="font-size:10px;">En route to ${targetShaman?.name ?? 'Shaman'}${transfer.progressTicks > 0 ? ` (${transfer.progressTicks}/${NOTION_TRANSFER_TICKS})` : ''}</span>`
+                    : `<span class="badge" style="font-size:10px;">${renderSourceBadge(n.source)}</span>`;
+                  return `
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;">
+                      <span style="color:#e6dfd3;">• ${def?.name ?? n.defId}</span>
+                      ${statusBadge}
+                    </div>
+                  `;
+                })
+                .join('');
               return `
                 <div class="section-card">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                    <span style="font-weight:700;color:#ffe29a;">${def?.name ?? n.defId}</span>
-                    <span class="badge">${sourceBadge} • ${def?.ponderTicks ?? 300}t</span>
+                    <span style="font-weight:700;color:#cfe0f5;">${critter.name}</span>
+                    <span class="muted" style="font-size:11px;">${(critter.notions ?? []).length} / ${maxSlots}</span>
                   </div>
-                  <div class="small-note">${def?.description ?? ''}</div>
-                  <div class="small-note" style="color:#c8f0be;">
-                    ${outcomeText}${sparker ? ` • ${sparker.name}` : ''}
-                  </div>
-                  <button
-                    data-action="ponder-notion"
-                    data-notion-id="${n.id}"
-                    class="btn-primary"
-                    style="align-self:flex-start;margin-top:2px;"
-                  >
-                    Ponder in Workshop
-                  </button>
+                  <div style="display:flex;flex-direction:column;gap:4px;">${itemsHtml}</div>
                 </div>
               `;
             })
@@ -360,8 +452,10 @@ export function renderSystemModalHtml(
       ${errorBanner}
       <div class="three-col">
         <div>
-          <div class="section-heading" style="margin-bottom:8px;">Sparked Notions (${state.progression.notions.length})</div>
-          <div style="display:flex;flex-direction:column;gap:8px;">${notionsHtml}</div>
+          <div class="section-heading" style="margin-bottom:8px;">Shaman Notions (${totalShamanNotions})</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">${shamanNotionsHtml}</div>
+          <div class="section-heading" style="margin:14px 0 8px;">Unreported Critter Notions (${totalUnreportedNotions})</div>
+          <div style="display:flex;flex-direction:column;gap:8px;">${unreportedHtml}</div>
           ${siftedHtml}
         </div>
         <div>

@@ -1,4 +1,4 @@
-import { AUTOSAVE_STORAGE_KEY, SAVE_VERSION } from '../data/constants';
+import { AUTOSAVE_STORAGE_KEY, DEFAULT_MAX_NOTIONS, SAVE_VERSION } from '../data/constants';
 import { AppPhase, GameState, SaveFile } from '../types/state';
 
 export type SaveValidationResult =
@@ -123,6 +123,26 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
         return { ok: false, error: `Chamber '${chamberId}' is malformed.` };
       }
     }
+    if (cave.notionTransfers !== undefined) {
+      if (!Array.isArray(cave.notionTransfers)) {
+        return { ok: false, error: `Cave '${caveId}' has malformed notionTransfers.` };
+      }
+      for (const transfer of cave.notionTransfers) {
+        if (
+          !isPlainObject(transfer) ||
+          typeof transfer.id !== 'string' ||
+          typeof transfer.workshopChamberId !== 'string' ||
+          !isFiniteNumber(transfer.workshopSlotIndex) ||
+          typeof transfer.shamanId !== 'string' ||
+          typeof transfer.submitterId !== 'string' ||
+          typeof transfer.notionInstanceId !== 'string' ||
+          typeof transfer.defId !== 'string' ||
+          !isFiniteNumber(transfer.progressTicks)
+        ) {
+          return { ok: false, error: `Cave '${caveId}' contains a malformed notionTransfer.` };
+        }
+      }
+    }
   }
 
   for (const [critterId, critter] of Object.entries(state.critters)) {
@@ -142,9 +162,40 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     ) {
       return { ok: false, error: `Critter '${critterId}' is malformed.` };
     }
+    if (critter.notions !== undefined) {
+      if (!Array.isArray(critter.notions)) {
+        return { ok: false, error: `Critter '${critterId}' has malformed notions.` };
+      }
+      for (const notion of critter.notions) {
+        if (
+          !isPlainObject(notion) ||
+          typeof notion.id !== 'string' ||
+          typeof notion.defId !== 'string' ||
+          !isFiniteNumber(notion.discoveredTick)
+        ) {
+          return { ok: false, error: `Critter '${critterId}' contains a malformed notion.` };
+        }
+      }
+    }
+    if (critter.maxNotions !== undefined && (!isFiniteNumber(critter.maxNotions) || critter.maxNotions < 1)) {
+      return { ok: false, error: `Critter '${critterId}' has invalid maxNotions.` };
+    }
   }
 
   const cleanClone: SaveFile = JSON.parse(JSON.stringify(raw));
+  for (const cave of Object.values(cleanClone.state.caves)) {
+    if (!Array.isArray(cave.notionTransfers)) {
+      cave.notionTransfers = [];
+    }
+  }
+  for (const critter of Object.values(cleanClone.state.critters)) {
+    if (!Array.isArray(critter.notions)) {
+      critter.notions = [];
+    }
+    if (typeof critter.maxNotions !== 'number' || !Number.isFinite(critter.maxNotions) || critter.maxNotions < 1) {
+      critter.maxNotions = DEFAULT_MAX_NOTIONS;
+    }
+  }
   return { ok: true, saveFile: cleanClone };
 }
 

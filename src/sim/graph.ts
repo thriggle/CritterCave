@@ -149,6 +149,43 @@ export function getHopDistances(cave: Cave, originNodeId: string): Record<string
   return dists;
 }
 
+/**
+ * Returns the set of chamber IDs reachable from 'SURFACE' following cave rules:
+ * excavated chambers can be traversed through, while unexcavated chambers can be
+ * reached as terminal endpoints adjacent to 'SURFACE' or a reachable excavated chamber.
+ */
+export function getReachableChambers(
+  cave: Cave,
+  excludeConnectionId?: string,
+  excludeChamberId?: string
+): Set<string> {
+  const reachableExcavated = new Set<string>();
+  const reachableAll = new Set<string>();
+  const queue: string[] = ['SURFACE'];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const conn of Object.values(cave.connections)) {
+      if (conn.id === excludeConnectionId) continue;
+      let next: string | null = null;
+      if (conn.fromId === current) next = conn.toId;
+      else if (conn.toId === current) next = conn.fromId;
+      if (!next || next === 'SURFACE' || next === excludeChamberId) continue;
+
+      const ch = cave.chambers[next];
+      if (!ch) continue;
+      reachableAll.add(next);
+
+      if (ch.excavated && !reachableExcavated.has(next)) {
+        reachableExcavated.add(next);
+        queue.push(next);
+      }
+    }
+  }
+
+  return reachableAll;
+}
+
 export function updatePocketVisibility(cave: Cave): void {
   const excavatedChambers = Object.values(cave.chambers).filter((c) => c.excavated);
   for (const pocket of Object.values(cave.pockets)) {

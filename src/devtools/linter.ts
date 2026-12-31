@@ -78,12 +78,14 @@ export interface DagEdge {
   to: string;
   label?: string;
   broken?: boolean;
+  prerequisite?: boolean;
 }
 
 export interface DagLintIssue {
   severity: 'error' | 'warning';
   code:
     | 'MISSING_REQUIRED_FACT'
+    | 'MISSING_REQUIRED_COMPONENT'
     | 'MISSING_UNLOCK_FACT'
     | 'MISSING_SPARK_NOTION'
     | 'MISSING_CRAFT_ITEM'
@@ -259,6 +261,102 @@ export function lintProgressionDag(input: ProgressionLintInput): ProgressionDagL
         hasWarning: false
       });
       edges.push({ from: trigNodeId, to: notionNodeId });
+    }
+
+    for (const reqFactId of notion.requiredFacts ?? []) {
+      if (!input.facts[reqFactId]) {
+        issues.push({
+          severity: 'error',
+          code: 'MISSING_REQUIRED_FACT',
+          entityType: 'notion',
+          entityId: notion.id,
+          referencedId: reqFactId,
+          message: `Notion "${notion.id}" requiredFacts references missing Fact "${reqFactId}".`
+        });
+      } else {
+        edges.push({
+          from: `fact:${reqFactId}`,
+          to: notionNodeId,
+          label: 'requires',
+          prerequisite: true
+        });
+      }
+    }
+
+    for (const reqCompId of notion.requiredBuiltComponents ?? []) {
+      const compDef = input.components[reqCompId];
+      if (!compDef) {
+        issues.push({
+          severity: 'error',
+          code: 'MISSING_REQUIRED_COMPONENT',
+          entityType: 'notion',
+          entityId: notion.id,
+          referencedId: reqCompId,
+          message: `Notion "${notion.id}" requiredBuiltComponents references missing Component "${reqCompId}".`
+        });
+      } else {
+        const trigNodeId = `trigger:req_built_${reqCompId}`;
+        addNode({
+          id: trigNodeId,
+          rawId: reqCompId,
+          kind: 'trigger',
+          column: 0,
+          label: `Built: ${compDef.name}`,
+          subtitle: `Requires built room • ${reqCompId}`,
+          hasError: false,
+          hasWarning: false
+        });
+        edges.push({
+          from: trigNodeId,
+          to: notionNodeId,
+          label: 'requires',
+          prerequisite: true
+        });
+        if (
+          !notion.isFlawed &&
+          compDef.requiredFact &&
+          compDef.requiredFact === notion.unlocksFactId
+        ) {
+          issues.push({
+            severity: 'error',
+            code: 'CYCLE_DETECTED',
+            entityType: 'notion',
+            entityId: notion.id,
+            referencedId: reqCompId,
+            message: `Notion "${notion.id}" requires built "${reqCompId}", which itself requires Fact "${compDef.requiredFact}" unlocked by this Notion.`
+          });
+        }
+      }
+    }
+
+    if (notion.requiresLargeChamber) {
+      const trigNodeId = 'trigger:req_large_chamber';
+      addNode({
+        id: trigNodeId,
+        rawId: 'large_chamber',
+        kind: 'trigger',
+        column: 0,
+        label: 'Built: Large Chamber',
+        subtitle: 'Requires excavated 3-slot chamber',
+        hasError: false,
+        hasWarning: false
+      });
+      edges.push({
+        from: trigNodeId,
+        to: notionNodeId,
+        label: 'requires',
+        prerequisite: true
+      });
+      if (!notion.isFlawed && notion.unlocksFactId === 'large_chambers') {
+        issues.push({
+          severity: 'error',
+          code: 'CYCLE_DETECTED',
+          entityType: 'notion',
+          entityId: notion.id,
+          referencedId: 'large_chambers',
+          message: `Notion "${notion.id}" requires an excavated Large Chamber, which itself requires Fact "large_chambers" unlocked by this Notion.`
+        });
+      }
     }
 
     if (notion.isFlawed) {

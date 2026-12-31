@@ -382,6 +382,7 @@ export interface Cave {
   connections: Record<string, Connection>;
   pockets: Record<string, GeologicalPocket>;
   guests: CaveGuest[];
+  notionTransfers?: NotionTransfer[];
 }
 
 export interface CritterHaulTask {
@@ -405,6 +406,8 @@ export type CritterActivity =
   | 'sleeping_bed'
   | 'sleeping_floor'
   | 'tending_wounds'
+  | 'conveying_notion'
+  | 'receiving_notion'
   | 'on_mission';
 
 export interface WitnessedEvent {
@@ -474,6 +477,8 @@ export interface Critter {
   geneticSizeOffset?: number;
   isFoundingShaman: boolean;
   apprenticeshipProgress: number; // 0-100
+  notions: CritterNotion[];
+  maxNotions?: number;
   notionsSparked: number;
   size: number; // ~0.55 as hatchling growing to ~0.85-1.25 as adult
   scaleColor: string; // Hex color established at hatching from eggExposure / lineageImprint
@@ -531,14 +536,28 @@ export interface Egg {
 
 export type CognitiveSparkSource = 'observation' | 'reflection' | 'imagination';
 
+export interface CritterNotion {
+  id: string;
+  defId: string;
+  discoveredTick: number;
+  source?: CognitiveSparkSource;
+  sparkedByCritterId?: string | null;
+}
+
+export interface NotionTransfer {
+  id: string;
+  workshopChamberId: string;
+  workshopSlotIndex: number;
+  shamanId: string;
+  submitterId: string;
+  notionInstanceId: string;
+  defId: string;
+  progressTicks: number;
+}
+
 export interface ProgressionState {
-  notions: Array<{
-    id: string;
-    defId: string;
-    sparkedByCritterId: string | null;
-    discoveredTick: number;
-    source?: CognitiveSparkSource;
-  }>;
+  /** @deprecated Single source of truth is now per-critter `critter.notions`. */
+  notions: CritterNotion[];
   activeIdeas: Record<
     string,
     {

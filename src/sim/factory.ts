@@ -1,6 +1,7 @@
 import {
   BASELINE_SURVIVAL_GRUBS,
   DEFAULT_AUTO_FORAGE_THRESHOLD_DAYS,
+  DEFAULT_MAX_NOTIONS,
   EMBER_JAR_BONUS_WOOD,
   FLOOR_EGG_VIABLE_TICKS,
   GRUB_SPORES_BONUS_GRUBS,
@@ -89,12 +90,62 @@ export function addLog(
   }
 }
 
-export function sparkNotionIfMissing(
+export function wipeNotionFromAllCritters(state: GameState, defId: string): void {
+  for (const critter of Object.values(state.critters)) {
+    if (Array.isArray(critter.notions) && critter.notions.some((n) => n.defId === defId)) {
+      critter.notions = critter.notions.filter((n) => n.defId !== defId);
+    }
+  }
+
+  state.progression.notions = state.progression.notions.filter((n) => n.defId !== defId);
+
+  for (const cave of Object.values(state.caves)) {
+    if (!Array.isArray(cave.notionTransfers) || cave.notionTransfers.length === 0) continue;
+    const cancelled = cave.notionTransfers.filter((t) => t.defId === defId);
+    if (cancelled.length === 0) continue;
+
+    cave.notionTransfers = cave.notionTransfers.filter((t) => t.defId !== defId);
+    for (const transfer of cancelled) {
+      const submitter = state.critters[transfer.submitterId];
+      if (submitter && submitter.activity === 'conveying_notion') {
+        submitter.activity = 'idle';
+        if (
+          submitter.assignment.mode === 'chamber' &&
+          !submitter.assignment.pinned &&
+          submitter.assignment.targetId === transfer.workshopChamberId &&
+          submitter.assignment.slotIndex === transfer.workshopSlotIndex
+        ) {
+          submitter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+        }
+      }
+
+      const shaman = state.critters[transfer.shamanId];
+      if (
+        shaman &&
+        shaman.activity === 'receiving_notion' &&
+        !cave.notionTransfers.some((other) => other.shamanId === shaman.id)
+      ) {
+        shaman.activity = 'idle';
+        if (
+          shaman.assignment.mode === 'chamber' &&
+          !shaman.assignment.pinned &&
+          shaman.assignment.targetId === transfer.workshopChamberId &&
+          shaman.assignment.slotIndex === transfer.workshopSlotIndex
+        ) {
+          shaman.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+        }
+      }
+    }
+  }
+}
+
+export function sparkNotionForCritter(
   state: GameState,
+  critter: Critter,
   defId: string,
-  sparkedByCritterId: string | null = null,
   source: CognitiveSparkSource = 'observation'
 ): boolean {
+  if (!critter || critter.needs.health <= 0) return false;
   const def = NOTION_CATALOG[defId];
   if (!def) return false;
   if (!def.isFlawed && def.unlocksFactId && state.progression.facts.includes(def.unlocksFactId)) {
@@ -103,59 +154,98 @@ export function sparkNotionIfMissing(
   if (def.isFlawed && (state.progression.siftedNotionIds ?? []).includes(defId)) {
     return false;
   }
-  if (state.progression.notions.some((n) => n.defId === defId)) return false;
-  if (Object.values(state.progression.activeIdeas).some((idea) => idea.defId === defId)) {
+  if (
+    Object.values(state.progression.activeIdeas).some((idea) => {
+      if (idea.defId === defId) return true;
+      if (!def.isFlawed && def.unlocksFactId) {
+        const queuedDef = NOTION_CATALOG[idea.defId];
+        return Boolean(
+          queuedDef && !queuedDef.isFlawed && queuedDef.unlocksFactId === def.unlocksFactId
+        );
+      }
+      return false;
+    })
+  ) {
     return false;
   }
 
-  state.progression.notions.push({
+  if (!Array.isArray(critter.notions)) {
+    critter.notions = [];
+  }
+  const maxNotions = critter.maxNotions ?? DEFAULT_MAX_NOTIONS;
+  if (critter.notions.length >= maxNotions) return false;
+  if (critter.notions.some((n) => n.defId === defId)) return false;
+
+  critter.notions.push({
     id: nextId(state, 'notion'),
     defId,
-    sparkedByCritterId,
+    sparkedByCritterId: critter.id,
     discoveredTick: state.tick,
     source
   });
 
-  if (sparkedByCritterId && state.critters[sparkedByCritterId]) {
-    const sparker = state.critters[sparkedByCritterId];
-    sparker.notionsSparked = (sparker.notionsSparked ?? 0) + 1;
+  critter.notionsSparked = (critter.notionsSparked ?? 0) + 1;
 
-    // Rare Prodigy Self-Awakening narrative modal when a savant worker (selfReflection >= 9) sparks a valid Notion
-    if (
-      !def.isFlawed &&
-      sparker.role === 'worker' &&
-      sparker.traits.selfReflection >= 9 &&
-      !state.pendingEvents.some((ev) => ev.prodigyCritterId === sparker.id)
-    ) {
-      state.pendingEvents.push({
-        id: nextId(state, 'event'),
-        tick: state.tick,
-        title: `Savant Awakening: ${sparker.name}'s Vision`,
-        body: `While crystallizing "${def.name}", ${sparker.name} (Reflection ${sparker.traits.selfReflection}) entered a profound meditative trance. Should the tribe recognize ${sparker.name} as a self-awakened Shaman?`,
-        tone: 'discovery',
-        prodigyCritterId: sparker.id,
-        choices: [
-          {
-            id: 'accept_awakening',
-            label: `🪶 Recognize ${sparker.name} as Shaman`,
-            description: 'Promotes directly to Shaman (+1 Reflection, +8 Arcane XP).'
-          },
-          {
-            id: 'decline_awakening',
-            label: '⛏ Keep Working Quietly (+4 Arcane XP)',
-            description: 'Decline immediate ascension and stay a gifted worker.'
-          }
-        ]
-      });
-    }
+  // Rare Prodigy Self-Awakening narrative modal when a savant worker (selfReflection >= 9) sparks a valid Notion
+  if (
+    !def.isFlawed &&
+    critter.role === 'worker' &&
+    critter.traits.selfReflection >= 9 &&
+    !state.pendingEvents.some((ev) => ev.prodigyCritterId === critter.id)
+  ) {
+    state.pendingEvents.push({
+      id: nextId(state, 'event'),
+      tick: state.tick,
+      title: `Savant Awakening: ${critter.name}'s Vision`,
+      body: `While crystallizing "${def.name}", ${critter.name} (Reflection ${critter.traits.selfReflection}) entered a profound meditative trance. Should the tribe recognize ${critter.name} as a self-awakened Shaman?`,
+      tone: 'discovery',
+      prodigyCritterId: critter.id,
+      choices: [
+        {
+          id: 'accept_awakening',
+          label: `🪶 Recognize ${critter.name} as Shaman`,
+          description: 'Promotes directly to Shaman (+1 Reflection, +8 Arcane XP).'
+        },
+        {
+          id: 'decline_awakening',
+          label: '⛏ Keep Working Quietly (+4 Arcane XP)',
+          description: 'Decline immediate ascension and stay a gifted worker.'
+        }
+      ]
+    });
   }
 
   return true;
 }
 
+export function sparkNotionIfMissing(
+  state: GameState,
+  defId: string,
+  sparkedByCritterId: string | null = null,
+  source: CognitiveSparkSource = 'observation'
+): boolean {
+  const target =
+    sparkedByCritterId && state.critters[sparkedByCritterId]
+      ? state.critters[sparkedByCritterId]
+      : Object.values(state.critters).find(
+          (c) =>
+            c.caveId === state.activeCaveId &&
+            c.needs.health > 0 &&
+            (c.notions?.length ?? 0) < (c.maxNotions ?? DEFAULT_MAX_NOTIONS) &&
+            !(c.notions ?? []).some((n) => n.defId === defId)
+        );
+  if (!target) return false;
+  return sparkNotionForCritter(state, target, defId, source);
+}
+
 export function unlockFactIfMissing(state: GameState, factId: string): boolean {
   if (state.progression.facts.includes(factId)) return false;
   state.progression.facts.push(factId);
+  for (const def of Object.values(NOTION_CATALOG)) {
+    if (!def.isFlawed && def.unlocksFactId === factId) {
+      wipeNotionFromAllCritters(state, def.id);
+    }
+  }
   state.progression.notions = state.progression.notions.filter(
     (n) => NOTION_CATALOG[n.defId]?.unlocksFactId !== factId
   );
@@ -368,6 +458,8 @@ export function createCritterEntity(
     parentNames: params.parentNames ?? null,
     isFoundingShaman: params.isFoundingShaman ?? false,
     apprenticeshipProgress: isShaman ? 100 : 0,
+    notions: [],
+    maxNotions: DEFAULT_MAX_NOTIONS,
     notionsSparked: 0,
     size: params.size ?? (isHatchling ? HATCHLING_START_SIZE : 1.0),
     scaleColor: params.scaleColor ?? '#89cf88',
@@ -571,7 +663,8 @@ export function initializeDay1CaveState(
       }
     },
     pockets: generateGeologicalPockets(state),
-    guests: []
+    guests: [],
+    notionTransfers: []
   };
 
   updatePocketVisibility(cave);

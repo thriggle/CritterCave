@@ -3,6 +3,7 @@ import {
   APPRENTICE_MENTOR_PONDER_BONUS,
   APPRENTICESHIP_DURATION_TICKS,
   BED_HEAL_PER_TICK,
+  DEFAULT_MAX_NOTIONS,
   ENERGY_DRAIN_IDLE_PER_TICK,
   ENERGY_DRAIN_WORK_PER_TICK,
   ENERGY_RECOVER_BED_PER_TICK,
@@ -21,6 +22,7 @@ import {
   LARGE_DIG_TICKS,
   LARGE_DIG_YIELD,
   MAX_PERSONAL_RATIONS,
+  NOTION_TRANSFER_TICKS,
   PREFERRED_FOOD_NUTRITION_MULT,
   RATION_HUNGER_RESTORE,
   SELF_AWAKENING_DURATION_TICKS,
@@ -34,6 +36,7 @@ import {
   WORKSHOP_TEND_HEAL_PER_TICK
 } from '../data/constants';
 import { getItemDef, getItemSize, itemHasTag } from '../data/items';
+import { NOTION_CATALOG } from '../data/progression';
 import {
   Cave,
   Chamber,
@@ -769,13 +772,17 @@ function stepAssignedChamberWork(
   }
 
   if (slot.component === 'shaman_workshop') {
+    const activeSubmitterIds = new Set(
+      (cave.notionTransfers ?? []).map((t) => t.submitterId)
+    );
     const slotStaff = Object.values(state.critters).filter(
       (c) =>
         c.caveId === cave.id &&
         c.needs.health > 0 &&
         c.assignment.mode === 'chamber' &&
         c.assignment.targetId === chamber.id &&
-        c.assignment.slotIndex === slot.index
+        c.assignment.slotIndex === slot.index &&
+        !activeSubmitterIds.has(c.id)
     );
 
     if (critter.role === 'worker') {
@@ -971,6 +978,34 @@ function stepAssignedChamberWork(
   return false;
 }
 
+/**
+ * Releases any active NotionTransfer reservation held by a submitter (e.g., when
+ * pausing conveyance to sleep or fetch rations), leaving the notion safely in
+ * `critter.notions` so they can re-claim later if a Shaman slot remains open.
+ */
+export function releaseSubmitterNotionTransfer(cave: Cave, critter: Critter): void {
+  if (!Array.isArray(cave.notionTransfers) || cave.notionTransfers.length === 0) return;
+  const released = cave.notionTransfers.filter((t) => t.submitterId === critter.id);
+  if (released.length === 0) return;
+
+  cave.notionTransfers = cave.notionTransfers.filter((t) => t.submitterId !== critter.id);
+  if (
+    critter.activity === 'conveying_notion' ||
+    (critter.assignment.mode === 'chamber' &&
+      !critter.assignment.pinned &&
+      released.some(
+        (t) =>
+          t.workshopChamberId === critter.assignment.targetId &&
+          t.workshopSlotIndex === critter.assignment.slotIndex
+      ))
+  ) {
+    critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+    if (critter.activity === 'conveying_notion') {
+      critter.activity = 'idle';
+    }
+  }
+}
+
 export function stepCritterNeedsAndWork(state: GameState): void {
   const deadIds: string[] = [];
 
@@ -1053,6 +1088,9 @@ export function stepCritterNeedsAndWork(state: GameState): void {
       findAvailableDenBed(cave, critter, state.critters) !== null;
 
     if (isSleeping || needsEnergySleep || wantsIdleRecuperation) {
+      // Suspend-on-needs: submitters release their workshop reservation when going to sleep
+      releaseSubmitterNotionTransfer(cave, critter);
+
       if (critter.sleepingChamberId === null) {
         const bed = findAvailableDenBed(cave, critter, state.critters);
         if (bed) {
@@ -1117,6 +1155,9 @@ export function stepCritterNeedsAndWork(state: GameState): void {
         critter
       );
       if (foodSrc) {
+        // Suspend-on-needs: submitters release their workshop reservation when going to eat
+        releaseSubmitterNotionTransfer(cave, critter);
+
         critter.activity = 'fetching_rations';
         if (moveCritterToward(cave, critter, foodSrc.chamberId)) {
           refillPersonalRationsHere(cave, critter);
@@ -1157,6 +1198,157 @@ export function stepCritterNeedsAndWork(state: GameState): void {
       }
       critter.needs.energy = Math.max(0, critter.needs.energy - ENERGY_DRAIN_WORK_PER_TICK);
       continue;
+    }
+
+    // 5b. Workshop Notion transfer rendezvous (runs before stepAssignedChamberWork so
+    // submitters never trigger shaman_workshop apprenticeship logic)
+    if (Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
+      const submitterTransfer = cave.notionTransfers.find((t) => t.submitterId === critter.id);
+      if (submitterTransfer) {
+        const shaman = state.critters[submitterTransfer.shamanId];
+        const wsChamber = cave.chambers[submitterTransfer.workshopChamberId];
+        const wsSlot = wsChamber?.slots[submitterTransfer.workshopSlotIndex];
+        const submitterHasNotion = (critter.notions ?? []).some(
+          (n) => n.id === submitterTransfer.notionInstanceId
+        );
+        const validTransfer = Boolean(
+          shaman &&
+            shaman.needs.health > 0 &&
+            shaman.role === 'shaman' &&
+            shaman.caveId === cave.id &&
+            wsChamber &&
+            wsChamber.excavated &&
+            wsSlot &&
+            wsSlot.component === 'shaman_workshop' &&
+            !wsSlot.buildingComponent &&
+            submitterHasNotion &&
+            !(shaman.notions ?? []).some((n) => n.defId === submitterTransfer.defId) &&
+            (shaman.notions?.length ?? 0) < (shaman.maxNotions ?? DEFAULT_MAX_NOTIONS)
+        );
+
+        if (!validTransfer) {
+          releaseSubmitterNotionTransfer(cave, critter);
+        } else if (shaman && wsChamber) {
+          const arrived = moveCritterToward(
+            cave,
+            critter,
+            submitterTransfer.workshopChamberId
+          );
+          critter.activity = 'conveying_notion';
+
+          if (arrived) {
+            const shamanAtWorkshop =
+              shaman.location.chamberId === submitterTransfer.workshopChamberId &&
+              !shaman.location.movingToChamberId &&
+              shaman.activity === 'receiving_notion';
+
+            if (shamanAtWorkshop) {
+              submitterTransfer.progressTicks += 1;
+              if (submitterTransfer.progressTicks >= NOTION_TRANSFER_TICKS) {
+                if (!Array.isArray(critter.notions)) critter.notions = [];
+                if (!Array.isArray(shaman.notions)) shaman.notions = [];
+                const idx = critter.notions.findIndex(
+                  (n) => n.id === submitterTransfer.notionInstanceId
+                );
+                const [moved] = idx >= 0 ? critter.notions.splice(idx, 1) : [];
+                cave.notionTransfers = cave.notionTransfers.filter(
+                  (t) => t.id !== submitterTransfer.id
+                );
+
+                if (moved) {
+                  shaman.notions.push(moved);
+                  const notionDef = NOTION_CATALOG[moved.defId];
+                  addLog(
+                    state,
+                    'discovery',
+                    `${critter.name} conveyed "${notionDef?.name ?? moved.defId}" to ${shaman.name} at ${wsChamber.name}.`,
+                    {
+                      title: `Notion Conveyed: ${notionDef?.name ?? moved.defId}`,
+                      detail: `${critter.name} shared "${notionDef?.name ?? moved.defId}" with ${shaman.name} in ${wsChamber.name}. It is now ready to ponder!`,
+                      focusEntity: { type: 'critter', id: shaman.id, label: shaman.name },
+                      openModal: 'mind'
+                    }
+                  );
+                }
+
+                critter.assignment = {
+                  mode: 'idle',
+                  targetId: null,
+                  slotIndex: null,
+                  pinned: false
+                };
+                critter.activity = 'idle';
+
+                const hasOtherTransfersForShaman = cave.notionTransfers.some(
+                  (t) => t.shamanId === shaman.id
+                );
+                if (!hasOtherTransfersForShaman) {
+                  if (shaman.activity === 'receiving_notion') {
+                    shaman.activity = 'idle';
+                  }
+                  if (
+                    !shaman.assignment.pinned &&
+                    shaman.assignment.mode === 'chamber' &&
+                    shaman.assignment.targetId === submitterTransfer.workshopChamberId &&
+                    shaman.assignment.slotIndex === submitterTransfer.workshopSlotIndex
+                  ) {
+                    shaman.assignment = {
+                      mode: 'idle',
+                      targetId: null,
+                      slotIndex: null,
+                      pinned: false
+                    };
+                  }
+                }
+              }
+            }
+          }
+
+          const drain = arrived ? ENERGY_DRAIN_IDLE_PER_TICK : ENERGY_DRAIN_WORK_PER_TICK;
+          critter.needs.energy = Math.max(0, critter.needs.energy - drain);
+          continue;
+        }
+      }
+
+      if (critter.role === 'shaman') {
+        const incoming = cave.notionTransfers.filter((t) => t.shamanId === critter.id);
+        if (incoming.length > 0) {
+          // Prefer a transfer whose submitter is already waiting at the workshop
+          const shamanTransfer =
+            incoming.find((t) => {
+              const sub = state.critters[t.submitterId];
+              return (
+                sub &&
+                sub.needs.health > 0 &&
+                sub.location.chamberId === t.workshopChamberId &&
+                !sub.location.movingToChamberId
+              );
+            }) ?? incoming[0];
+          const wsChamber = cave.chambers[shamanTransfer.workshopChamberId];
+          const wsSlot = wsChamber?.slots[shamanTransfer.workshopSlotIndex];
+          const hasActiveCraftAtSlot = Boolean(
+            wsSlot && wsSlot.craftingItemId && (wsSlot.craftQueueCount ?? 0) > 0
+          );
+
+          if (
+            wsChamber &&
+            wsChamber.excavated &&
+            wsSlot &&
+            wsSlot.component === 'shaman_workshop' &&
+            !wsSlot.buildingComponent &&
+            !hasPendingWorkshopWork(state) &&
+            !hasActiveCraftAtSlot
+          ) {
+            moveCritterToward(cave, critter, shamanTransfer.workshopChamberId);
+            critter.activity = 'receiving_notion';
+            critter.needs.energy = Math.max(
+              0,
+              critter.needs.energy - ENERGY_DRAIN_IDLE_PER_TICK
+            );
+            continue;
+          }
+        }
+      }
     }
 
     // 6. Assigned chamber / slot work

@@ -266,10 +266,11 @@ describe('Procedural Web Audio (headless safety, derivation & deltas)', () => {
     baseline = routine.nextBaseline;
 
     // Unlocking a Notion triggers discovery chime
-    state.progression.notions.push({
+    const critter = Object.values(state.critters)[0];
+    critter.notions.push({
       id: 'notion_test_1',
       defId: 'fire_cooking',
-      sparkedByCritterId: null,
+      sparkedByCritterId: critter.id,
       discoveredTick: state.tick
     });
     const notionEv = evaluateAudioDeltas(baseline, state);
@@ -294,6 +295,7 @@ describe('Procedural Web Audio (headless safety, derivation & deltas)', () => {
       id: 'critter_new_hatchling',
       name: 'Pip',
       role: 'hatchling',
+      notions: [],
       needs: { hunger: 90, energy: 90, health: 100 }
     };
     state.eventLog.unshift({

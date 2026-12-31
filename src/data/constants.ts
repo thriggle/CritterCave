@@ -88,6 +88,8 @@ export const SURFACE_FORAGE_STEP_TICKS = 65; // Challenge encounter cadence (~4-
 export const SURFACE_FORAGE_SKIP_TICKS = 22; // Brief search delay when skipping an off-filter challenge
 
 // Phase 2: Discovery & Shaman's Workshop
+export const DEFAULT_MAX_NOTIONS = 3;
+export const NOTION_TRANSFER_TICKS = 20;
 export const NOTION_SPARK_INTERVAL_TICKS = 150; // Periodic contextual Notion check (~15s at 1x)
 export const DEFAULT_TABLET_DECODE_TICKS = 480;
 

@@ -344,7 +344,10 @@ export function createDeltaBaseline(state: GameState): AudioDeltaBaseline {
     critterCount: living.length,
     hatchlingCount: living.filter((c) => c.role === 'hatchling').length,
     factCount: state.progression.facts.length,
-    notionCount: state.progression.notions.length,
+    notionCount: Object.values(state.critters).reduce(
+      (sum, c) => sum + (c.notions?.length ?? 0),
+      0
+    ),
     activeIdeaCount: Object.keys(state.progression.activeIdeas).length,
     logCount: state.eventLog.length
   };

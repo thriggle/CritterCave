@@ -1,7 +1,7 @@
 import type { StudioContext, StudioTab } from '../studio';
 import { DagNode, DagNodeKind, ProgressionDagLintResult } from '../linter';
 import { NotionTriggerType } from '../../data/progression';
-import { ALL_COGNITIVE_DOMAINS, CognitiveDomain } from '../../types/state';
+import { ALL_COGNITIVE_DOMAINS, CognitiveDomain, ComponentType } from '../../types/state';
 
 const ALL_TRIGGERS: NotionTriggerType[] = [
   'low_food',
@@ -171,21 +171,39 @@ function mountProgressionTab(container: HTMLElement, ctx: StudioContext): void {
       const a = positions.get(edge.from);
       const b = positions.get(edge.to);
       if (!a || !b) continue;
-      const x1 = a.x + NODE_W;
-      const y1 = a.y + NODE_H / 2;
-      const x2 = b.x;
-      const y2 = b.y + NODE_H / 2;
-      const mx = (x1 + x2) / 2;
+      const isBackEdge = a.x >= b.x;
       const highlighted = selIds.has(edge.from) || selIds.has(edge.to);
+      let dPath: string;
+      if (isBackEdge) {
+        const x1 = a.x + NODE_W / 2;
+        const y1 = a.y;
+        const x2 = b.x + NODE_W / 2;
+        const y2 = b.y;
+        const arcY = Math.min(y1, y2) - 42;
+        dPath = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+      } else {
+        const x1 = a.x + NODE_W;
+        const y1 = a.y + NODE_H / 2;
+        const x2 = b.x;
+        const y2 = b.y + NODE_H / 2;
+        const mx = (x1 + x2) / 2;
+        dPath = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+      }
       svg.append(
         svgEl('path', {
-          d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`,
+          d: dPath,
           fill: 'none',
-          stroke: edge.broken ? '#eb5e55' : highlighted ? '#ffe29a' : '#5a6678',
+          stroke: edge.broken
+            ? '#eb5e55'
+            : highlighted
+              ? '#ffe29a'
+              : edge.prerequisite
+                ? '#65b8d9'
+                : '#5a6678',
           'stroke-width': highlighted ? 2.4 : 1.3,
-          'stroke-dasharray': edge.broken ? '5 4' : '',
+          'stroke-dasharray': edge.broken ? '5 4' : edge.prerequisite ? '4 3' : '',
           'marker-end': 'url(#cf-arrow)',
-          opacity: highlighted || !selection ? 0.95 : 0.35
+          opacity: highlighted || !selection ? 0.95 : 0.3
         })
       );
     }
@@ -324,6 +342,10 @@ function mountProgressionTab(container: HTMLElement, ctx: StudioContext): void {
         return;
       }
       const triggers = new Set<NotionTriggerType>(notion.triggers ?? []);
+      const requiredFacts = new Set<string>(notion.requiredFacts ?? []);
+      const requiredBuiltComponents = new Set<ComponentType>(
+        notion.requiredBuiltComponents ?? []
+      );
       editorHost.append(
         ui.card(`Notion • ${notion.id}`, [
           ui.checkChip('Flawed Misconception (Sifted in Workshop)', Boolean(notion.isFlawed), (on) => {
@@ -381,7 +403,7 @@ function mountProgressionTab(container: HTMLElement, ctx: StudioContext): void {
               { full: true }
             )
           ]),
-          ui.sub('Sparking triggers'),
+          ui.sub('Sparking triggers (soft boosts)'),
           el(
             'div',
             { class: 'cf-chip-row' },
@@ -393,6 +415,45 @@ function mountProgressionTab(container: HTMLElement, ctx: StudioContext): void {
                 edited();
               })
             )
+          ),
+          ui.sub('Required Facts (hard gate before sparking)'),
+          el(
+            'div',
+            { class: 'cf-chip-row' },
+            Object.values(d.facts).map((fact) =>
+              ui.checkChip(fact.id, requiredFacts.has(fact.id), (on) => {
+                if (on) requiredFacts.add(fact.id);
+                else requiredFacts.delete(fact.id);
+                notion.requiredFacts = Array.from(requiredFacts);
+                if (notion.requiredFacts.length === 0) delete notion.requiredFacts;
+                edited();
+              })
+            )
+          ),
+          ui.sub('Required Built Rooms in active cave (hard gate before sparking)'),
+          el(
+            'div',
+            { class: 'cf-chip-row' },
+            Object.values(d.components).map((comp) =>
+              ui.checkChip(comp.id, requiredBuiltComponents.has(comp.id), (on) => {
+                if (on) requiredBuiltComponents.add(comp.id);
+                else requiredBuiltComponents.delete(comp.id);
+                notion.requiredBuiltComponents = Array.from(requiredBuiltComponents);
+                if (notion.requiredBuiltComponents.length === 0) {
+                  delete notion.requiredBuiltComponents;
+                }
+                edited();
+              })
+            )
+          ),
+          ui.checkChip(
+            'Requires Excavated Large Chamber in active cave',
+            Boolean(notion.requiresLargeChamber),
+            (on) => {
+              if (on) notion.requiresLargeChamber = true;
+              else delete notion.requiresLargeChamber;
+              edited();
+            }
           ),
           ui.sub('Trait weights (shaman imagination / awareness / self-reflection)'),
           el('div', { class: 'cf-form-grid-3' }, [
@@ -533,7 +594,7 @@ function mountProgressionTab(container: HTMLElement, ctx: StudioContext): void {
       ui.card(`${sel.kind} • ${sel.rawId}`, [
         ui.sub(
           sel.kind === 'trigger'
-            ? 'Triggers are derived from Notion.triggers[] and Surface Forage outcomes (edit those in the Notion editor or Missions tab).'
+            ? 'Triggers and prerequisite pills are derived from Notion triggers[], requiredFacts[], requiredBuiltComponents[], requiresLargeChamber, and Surface Forage outcomes.'
             : 'This node is derived from catalog data and has no direct editor.'
         )
       ])

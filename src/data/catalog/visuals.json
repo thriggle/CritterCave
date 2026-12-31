@@ -1,15 +1,7 @@
 {
   "visuals": {
     "makeshift_stash": {
-      "id": "makeshift_stash",
-      "category": "component",
-      "label": "Makeshift Stash",
-      "primaryColor": "#9c7a54",
-      "accentColor": "#d4b483",
-      "glowColor": "#ffd480",
-      "glowRadius": 0,
-      "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/makeshift_stash.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -22,7 +14,7 @@
       "glowColor": "#9ce07e",
       "glowRadius": 6,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/den.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -35,7 +27,7 @@
       "glowColor": "#9eb8d9",
       "glowRadius": 0,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/cache.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -48,7 +40,7 @@
       "glowColor": "#8be084",
       "glowRadius": 8,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/grub_farm.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -61,7 +53,7 @@
       "glowColor": "#ffa84c",
       "glowRadius": 42,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/fire_pit.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -74,7 +66,7 @@
       "glowColor": "#ffd56b",
       "glowRadius": 28,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/treasure_horde.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -87,7 +79,7 @@
       "glowColor": "#ffc978",
       "glowRadius": 22,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/egg_nest.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -100,7 +92,7 @@
       "glowColor": "#9d7cff",
       "glowRadius": 26,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/shaman_workshop.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -113,7 +105,7 @@
       "glowColor": "#ff8b4d",
       "glowRadius": 18,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/clayworks.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -126,7 +118,7 @@
       "glowColor": "#b0bed1",
       "glowRadius": 8,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/components/armory.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -139,7 +131,7 @@
       "glowColor": "#a8e6a3",
       "glowRadius": 0,
       "scale": 1.0,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/critters/critter_base.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -152,7 +144,7 @@
       "glowColor": "#ff8c42",
       "glowRadius": 14,
       "scale": 1.05,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/critters/critter_ember.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -165,7 +157,7 @@
       "glowColor": "#8b78e6",
       "glowRadius": 10,
       "scale": 0.96,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/critters/critter_shadow.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -178,7 +170,7 @@
       "glowColor": "#d49b54",
       "glowRadius": 6,
       "scale": 1.08,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/critters/critter_burrower.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
@@ -191,7 +183,7 @@
       "glowColor": "#ffae34",
       "glowRadius": 24,
       "scale": 1.22,
-      "spritePath": null,
+      "spritePath": "./assets/sprites/critters/critter_dragon_hatchling.png",
       "anchorX": 0.5,
       "anchorY": 0.5
     },
