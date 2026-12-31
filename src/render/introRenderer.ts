@@ -386,6 +386,8 @@ function buildIntroAvatarCritter(
     parentNames: null,
     isFoundingShaman: role === 'shaman',
     apprenticeshipProgress: role === 'shaman' ? 100 : 0,
+    notions: [],
+    maxNotions: 3,
     notionsSparked: 0,
     size: 1.0,
     scaleColor: '',

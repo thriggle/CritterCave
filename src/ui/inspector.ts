@@ -7,7 +7,11 @@ import { DigInteractionTool } from '../render/caveRenderer';
 import { getRemainingSexShiftTicks } from '../sim/breeding';
 import { canGrabCurrentIntroLoot, canMoveIntroNode, getIntroNeighbors } from '../sim/intro';
 import { calculateCaveFoodReserve, ensureCritterJobDuties } from '../sim/jobs';
-import { getCraftableItemsForComponent } from '../sim/logistics';
+import {
+  canCollapseTunnel,
+  getChamberCollapseStatus,
+  getCraftableItemsForComponent
+} from '../sim/logistics';
 import {
   formatInventorySummary,
   getAvailableCaveMaterialCount,
@@ -55,6 +59,17 @@ const BUILDABLE_COMPONENTS: ComponentType[] = [
   'treasure_horde',
   'armory'
 ];
+
+function formatCostIngredientsHtml(
+  ingredients: Array<{ name: string; req: number; short: boolean }>
+): string {
+  return ingredients
+    .map(({ name, req, short }) => {
+      const label = `${req} ${name}`;
+      return short ? `<span class="cost-missing">${label}</span>` : label;
+    })
+    .join(', ');
+}
 
 function summarizeEquipModifiers(def: ItemDefinition): string {
   const parts: string[] = [];
@@ -124,18 +139,20 @@ function renderSlotCraftingBenchHtml(
       const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
       const sameRecipe = slot.craftingItemId === def.id && (slot.craftQueueCount ?? 0) > 0;
       const targetQueueCount = (sameRecipe ? slot.craftQueueCount ?? 0 : 0) + 1;
-      const canAfford = Object.entries(def.craftCost ?? {}).every(([matId, req]) => {
-        const unreserved = getAvailableCaveMaterialCount(cave, matId, {
-          chamberId: chamber.id,
-          slotIndex: slot.index
-        });
-        const delivered = getItemCount(slot.deliveredMaterials, matId);
-        return unreserved + delivered >= req * targetQueueCount;
-      });
-      const costText = Object.entries(def.craftCost ?? {})
+      const excludeSlot = { chamberId: chamber.id, slotIndex: slot.index };
+      const ingredientStates = Object.entries(def.craftCost ?? {})
         .filter(([, req]) => req > 0)
-        .map(([matId, req]) => `${req} ${getItemDef(matId)?.name ?? matId}`)
-        .join(', ');
+        .map(([matId, req]) => {
+          const unreserved = getAvailableCaveMaterialCount(cave, matId, excludeSlot);
+          const delivered = getItemCount(slot.deliveredMaterials, matId);
+          return {
+            name: getItemDef(matId)?.name ?? matId,
+            req,
+            short: unreserved + delivered < req * targetQueueCount
+          };
+        });
+      const canAfford = ingredientStates.every((entry) => !entry.short);
+      const costHtml = formatCostIngredientsHtml(ingredientStates);
       const reqFactName = def.requiredFact
         ? FACT_CATALOG[def.requiredFact]?.name ?? def.requiredFact
         : '';
@@ -147,7 +164,7 @@ function renderSlotCraftingBenchHtml(
             <span class="build-option-name" style="font-size:11.5px;">${def.name}</span>
             <span class="build-option-cost" style="font-size:10.5px;color:#c8f0be;">${modSummary}</span>
             <span class="build-option-cost" style="font-size:10.5px;">
-              ${unlocked ? `Cost: ${costText}` : `🔒 Requires ${reqFactName}`}
+              ${unlocked ? `Cost: ${costHtml || 'Free'}` : `🔒 Requires ${reqFactName}`}
             </span>
           </div>
           <button
@@ -177,7 +194,8 @@ function renderSlotCraftingBenchHtml(
 export function renderInspectorHtml(
   state: GameState,
   digTool: DigInteractionTool,
-  lastActionError: string | null
+  lastActionError: string | null,
+  pendingCollapseChamberId: string | null = null
 ): string {
   if (state.phase === 'title') return '';
 
@@ -253,7 +271,7 @@ export function renderInspectorHtml(
     case 'chamber': {
       const ch = cave.chambers[sel.id];
       if (!ch) return errBanner + renderDefaultCaveOverview(state);
-      return errBanner + renderChamberInspector(state, ch);
+      return errBanner + renderChamberInspector(state, ch, pendingCollapseChamberId);
     }
     case 'critter': {
       const cr = state.critters[sel.id];
@@ -391,7 +409,85 @@ function renderDefaultCaveOverview(state: GameState): string {
   `;
 }
 
-function renderChamberInspector(state: GameState, chamber: Chamber): string {
+function renderCollapseChamberCardHtml(
+  state: GameState,
+  chamber: Chamber,
+  pendingCollapseChamberId: string | null
+): string {
+  const status = getChamberCollapseStatus(state, chamber.id);
+  const heading = chamber.excavated ? 'Cavern Structure' : 'Planned Excavation';
+  const defaultBtnLabel = chamber.excavated ? 'Collapse Cavern' : 'Cancel Excavation';
+
+  if (
+    pendingCollapseChamberId === chamber.id &&
+    status.canCollapse &&
+    status.needsLooseItemConfirm
+  ) {
+    return `
+      <div class="section-card" style="border-color:rgba(242,141,73,0.75);background:rgba(235,94,85,0.12);">
+        <div class="section-heading" style="color:#ffd0b0;">⚠ Are you sure?</div>
+        <div class="small-note" style="color:#ffe6d1;">
+          <strong>${chamber.name}</strong> still contains loose items: <strong>${status.looseItemsSummary}</strong>.
+          Collapsing now will permanently bury and destroy them. Wait for haulers to clear them, or override to collapse anyway.
+        </div>
+        <div class="control-row">
+          <button data-action="confirm-collapse-chamber" data-chamber-id="${chamber.id}" class="btn-danger">
+            Yes, Collapse &amp; Lose Items
+          </button>
+          <button data-action="cancel-collapse-chamber">Cancel</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (!status.canCollapse) {
+    return `
+      <div class="section-card">
+        <div class="section-heading">${heading}</div>
+        <div class="small-note">${status.blocker ?? 'Cannot collapse right now.'}</div>
+        <button data-action="collapse-chamber" data-chamber-id="${chamber.id}" class="btn-danger" style="align-self:flex-start;" disabled>
+          ${defaultBtnLabel}
+        </button>
+      </div>
+    `;
+  }
+
+  if (status.needsLooseItemConfirm) {
+    return `
+      <div class="section-card">
+        <div class="section-heading">${heading}</div>
+        <div class="small-note" style="color:#ffd0b0;">
+          Loose items remain here: <strong>${status.looseItemsSummary}</strong>. Remove them before collapsing, or click below to override.
+        </div>
+        <button data-action="collapse-chamber" data-chamber-id="${chamber.id}" class="btn-danger" style="align-self:flex-start;">
+          ${defaultBtnLabel}...
+        </button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="section-card">
+      <div class="section-heading">${heading}</div>
+      <div class="small-note">
+        ${
+          chamber.excavated
+            ? 'Clear of components and loose items. Collapse to seal this cavern and free rock space.'
+            : 'Cancel this planned dig and remove its connecting tunnel.'
+        }
+      </div>
+      <button data-action="collapse-chamber" data-chamber-id="${chamber.id}" class="btn-danger" style="align-self:flex-start;">
+        ${defaultBtnLabel}
+      </button>
+    </div>
+  `;
+}
+
+function renderChamberInspector(
+  state: GameState,
+  chamber: Chamber,
+  pendingCollapseChamberId: string | null = null
+): string {
   const cave = state.caves[state.activeCaveId];
   const allAdults = Object.values(state.critters).filter(
     (c) => c.caveId === cave.id && c.needs.health > 0 && c.role !== 'hatchling'
@@ -399,6 +495,11 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
 
   const eggsHere = Object.values(state.eggs).filter(
     (e) => e.caveId === cave.id && e.chamberId === chamber.id
+  );
+  const collapseCardHtml = renderCollapseChamberCardHtml(
+    state,
+    chamber,
+    pendingCollapseChamberId
   );
 
   if (!chamber.excavated) {
@@ -421,6 +522,7 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
           <button data-action="unassign-chamber-worker" data-chamber-id="${chamber.id}" ${diggers.length === 0 ? 'disabled' : ''}>- Remove</button>
         </div>
       </div>
+      ${collapseCardHtml}
     `;
   }
 
@@ -693,39 +795,27 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
       const buildOptions = BUILDABLE_COMPONENTS.map((compId) => {
         const def = COMPONENT_CATALOG[compId];
         const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
-        const canAfford = Object.entries(def.cost).every(
-          ([itemId, req]) =>
-            getAvailableCaveMaterialCount(cave, itemId, {
-              chamberId: chamber.id,
-              slotIndex: slot.index
-            }) >= req
-        );
-        const costText = Object.entries(def.cost)
+        const excludeSlot = { chamberId: chamber.id, slotIndex: slot.index };
+        const ingredientStates = Object.entries(def.cost)
           .filter(([, req]) => req > 0)
-          .map(([itemId, req]) => `${req} ${getItemDef(itemId)?.name ?? itemId}`)
-          .join(', ');
-        const reservedShortfalls = unlocked && !canAfford
-          ? Object.entries(def.cost)
-              .filter(([itemId, req]) => {
-                if (req <= 0) return false;
-                const reserved = getReservedCaveMaterialCount(cave, itemId, {
-                  chamberId: chamber.id,
-                  slotIndex: slot.index
-                });
-                const unreserved = getAvailableCaveMaterialCount(cave, itemId, {
-                  chamberId: chamber.id,
-                  slotIndex: slot.index
-                });
-                return reserved > 0 && unreserved < req;
-              })
-              .map(([itemId]) => {
-                const reserved = getReservedCaveMaterialCount(cave, itemId, {
-                  chamberId: chamber.id,
-                  slotIndex: slot.index
-                });
-                return `${reserved} ${getItemDef(itemId)?.name ?? itemId} reserved`;
-              })
-          : [];
+          .map(([itemId, req]) => {
+            const available = getAvailableCaveMaterialCount(cave, itemId, excludeSlot);
+            const reserved = getReservedCaveMaterialCount(cave, itemId, excludeSlot);
+            return {
+              name: getItemDef(itemId)?.name ?? itemId,
+              req,
+              reserved,
+              short: available < req
+            };
+          });
+        const canAfford = ingredientStates.every((entry) => !entry.short);
+        const costHtml = formatCostIngredientsHtml(ingredientStates);
+        const reservedShortfalls =
+          unlocked && !canAfford
+            ? ingredientStates
+                .filter((entry) => entry.reserved > 0 && entry.short)
+                .map((entry) => `${entry.reserved} ${entry.name} reserved`)
+            : [];
         const reservedHint =
           reservedShortfalls.length > 0 ? ` (${reservedShortfalls.join(', ')})` : '';
 
@@ -750,7 +840,7 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
             <div class="build-option-info">
               <span class="build-option-name">${def.name}</span>
               <span class="build-option-cost">
-                ${unlocked ? `Cost: ${costText || 'Free'}${reservedHint}` : `🔒 Locked (${lockHint})`}
+                ${unlocked ? `Cost: ${costHtml || 'Free'}${reservedHint}` : `🔒 Locked (${lockHint})`}
               </span>
             </div>
             <button
@@ -905,6 +995,7 @@ function renderChamberInspector(state: GameState, chamber: Chamber): string {
       }
     </div>
 
+    ${collapseCardHtml}
     ${expandCardHtml}
     ${slotsHtml}
 
@@ -1320,13 +1411,15 @@ function renderConnectionInspector(state: GameState, connId: string): string {
       const def = ENHANCEMENT_CATALOG[enhId];
       const installed = conn.enhancements.includes(enhId);
       const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
-      const canAfford = Object.entries(def.cost).every(
-        ([matId, req]) => getAvailableCaveMaterialCount(cave, matId) >= req
-      );
-      const costText = Object.entries(def.cost)
+      const ingredientStates = Object.entries(def.cost)
         .filter(([, req]) => req > 0)
-        .map(([matId, req]) => `${req} ${getItemDef(matId)?.name ?? matId}`)
-        .join(', ');
+        .map(([matId, req]) => ({
+          name: getItemDef(matId)?.name ?? matId,
+          req,
+          short: getAvailableCaveMaterialCount(cave, matId) < req
+        }));
+      const canAfford = ingredientStates.every((entry) => !entry.short);
+      const costHtml = formatCostIngredientsHtml(ingredientStates);
       const reqFactName = FACT_CATALOG[def.requiredFact]?.name ?? def.requiredFact;
 
       return `
@@ -1339,7 +1432,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
                 installed
                   ? '✓ Installed'
                   : unlocked
-                    ? `Cost: ${costText}`
+                    ? `Cost: ${costHtml || 'Free'}`
                     : `🔒 Requires ${reqFactName}`
               }
             </span>
@@ -1357,6 +1450,16 @@ function renderConnectionInspector(state: GameState, connId: string): string {
     })
     .join('');
 
+  const collapseCheck = canCollapseTunnel(cave, conn.id);
+  const installedNames = conn.enhancements
+    .map((id) => ENHANCEMENT_CATALOG[id]?.name ?? id)
+    .join(', ');
+  const collapseNote = !collapseCheck.valid
+    ? collapseCheck.reason
+    : installedNames
+      ? `Collapsing seals this tunnel and destroys installed enhancements (${installedNames}).`
+      : 'Collapsing permanently removes this tunnel passage.';
+
   return `
     <div class="inspector-header">
       <h3 class="inspector-title">Carved Tunnel</h3>
@@ -1365,13 +1468,22 @@ function renderConnectionInspector(state: GameState, connId: string): string {
     <div class="section-card">
       <div class="section-heading">Tunnel Enhancements</div>
       <div class="small-note">
-        Installed: <strong>${
-          conn.enhancements.length > 0
-            ? conn.enhancements.map((id) => ENHANCEMENT_CATALOG[id]?.name ?? id).join(', ')
-            : 'Bare rock floor'
-        }</strong>
+        Installed: <strong>${installedNames || 'Bare rock floor'}</strong>
       </div>
       ${enhancementOptionsHtml}
+    </div>
+    <div class="section-card">
+      <div class="section-heading">Tunnel Structure</div>
+      <div class="small-note">${collapseNote}</div>
+      <button
+        data-action="collapse-tunnel"
+        data-connection-id="${conn.id}"
+        class="btn-danger"
+        style="align-self:flex-start;"
+        ${!collapseCheck.valid ? 'disabled' : ''}
+      >
+        Collapse Tunnel
+      </button>
     </div>
   `;
 }

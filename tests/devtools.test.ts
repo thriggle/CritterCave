@@ -97,6 +97,37 @@ describe('Critter Forge — Progression DAG Linter', () => {
     expect(cycles.length).toBeGreaterThanOrEqual(1);
     expect(cycles[0]).toEqual(['a', 'b', 'c', 'a']);
   });
+
+  it('validates notion prerequisite facts, components, prerequisite DAG edges, and self-cycles', () => {
+    const bundle = getCatalogBundle();
+    const clean = lintCatalogBundle(bundle);
+    expect(clean.valid).toBe(true);
+    expect(clean.edges.some((e) => e.from === 'fact:egg_nest' && e.to === 'notion:brood_discipline' && e.prerequisite)).toBe(true);
+    expect(clean.edges.some((e) => e.from === 'trigger:req_built_egg_nest' && e.to === 'notion:brood_discipline' && e.prerequisite)).toBe(true);
+    expect(clean.edges.some((e) => e.from === 'trigger:req_built_fire_pit' && e.to === 'notion:clayworks' && e.prerequisite)).toBe(true);
+    expect(clean.edges.some((e) => e.from === 'trigger:req_large_chamber' && e.to === 'notion:flawed_hollow_pillars' && e.prerequisite)).toBe(true);
+
+    // Unknown requiredFact / requiredBuiltComponents
+    bundle.notions.brood_discipline.requiredFacts = ['missing_req_fact'];
+    bundle.notions.clayworks.requiredBuiltComponents = ['missing_room' as never];
+    // Self-locking cycle: egg_nest requiring built egg_nest (which requires fact egg_nest)
+    bundle.notions.egg_nest.requiredBuiltComponents = ['egg_nest'];
+    // Direct fact cycle: large_chambers requiring fact large_chambers
+    bundle.notions.large_chambers.requiredFacts = ['large_chambers'];
+
+    const res = lintCatalogBundle(bundle);
+    expect(res.valid).toBe(false);
+    expect(
+      res.errors.some((e) => e.code === 'MISSING_REQUIRED_FACT' && e.entityId === 'brood_discipline')
+    ).toBe(true);
+    expect(
+      res.errors.some((e) => e.code === 'MISSING_REQUIRED_COMPONENT' && e.entityId === 'clayworks')
+    ).toBe(true);
+    expect(
+      res.errors.some((e) => e.code === 'CYCLE_DETECTED' && e.entityId === 'egg_nest')
+    ).toBe(true);
+    expect(res.errors.some((e) => e.code === 'CYCLE_DETECTED' && e.message.includes('large_chambers'))).toBe(true);
+  });
 });
 
 describe('Critter Forge — Economy Calculator', () => {

@@ -200,9 +200,10 @@ export function renderBackdropModalHtml(
   if (state.phase === 'playing' && contemplationOpen) {
     const prompt = getShamanContemplationCandidates(state, 3);
     if (prompt) {
+      const shamanNotions = state.critters[prompt.shamanId]?.notions ?? [];
       const cardsHtml = prompt.candidates
         .map((cand) => {
-          const notionInstance = state.progression.notions.find(
+          const notionInstance = shamanNotions.find(
             (n) => n.id === cand.notionInstanceId
           );
           const def = NOTION_CATALOG[cand.defId];
@@ -228,14 +229,22 @@ export function renderBackdropModalHtml(
               </div>
               <div class="small-note">${def?.description ?? ''}</div>
               <div class="small-note" style="color:#c8f0be;">${unlockLabel}</div>
-              <button
-                data-action="pick-contemplated-notion"
-                data-notion-id="${cand.notionInstanceId}"
-                class="btn-primary"
-                style="align-self:flex-start;margin-top:4px;"
-              >
-                🧠 Have ${prompt.shamanName} Ponder This
-              </button>
+              <div class="control-row" style="margin-top:4px;gap:6px;">
+                <button
+                  data-action="pick-contemplated-notion"
+                  data-notion-id="${cand.notionInstanceId}"
+                  class="btn-primary"
+                >
+                  🧠 Have ${prompt.shamanName} Ponder This
+                </button>
+                <button
+                  data-action="dismiss-notion"
+                  data-shaman-id="${prompt.shamanId}"
+                  data-notion-id="${cand.notionInstanceId}"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           `;
         })

@@ -175,4 +175,61 @@ describe('Save/Load Persistence & Schema Validation', () => {
     expect(imported.saveFile.saveVersion).toBe(3);
     expect(imported.saveFile.state).toEqual(state);
   });
+
+  it('round-trips per-critter notions and active notionTransfers and defaults missing legacy fields', () => {
+    const started = startQuickStartDay1(createTitleGameState(9899), ['trapped_critter']);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+
+    worker.notions = [
+      {
+        id: 'notion_worker_1',
+        defId: 'grub_farm',
+        discoveredTick: 12,
+        source: 'observation',
+        sparkedByCritterId: worker.id
+      }
+    ];
+    worker.maxNotions = 3;
+    cave.notionTransfers = [
+      {
+        id: 'transfer_rt_1',
+        workshopChamberId: 'chamber_ws_test',
+        workshopSlotIndex: 0,
+        shamanId: shaman.id,
+        submitterId: worker.id,
+        notionInstanceId: 'notion_worker_1',
+        defId: 'grub_farm',
+        progressTicks: 7
+      }
+    ];
+
+    const imported = importSave(exportSave(state));
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    expect(imported.saveFile.state).toEqual(state);
+    expect(imported.saveFile.state.critters[worker.id].notions).toEqual(worker.notions);
+    expect(imported.saveFile.state.caves[cave.id].notionTransfers).toEqual(cave.notionTransfers);
+
+    // Verify legacy saves missing notions, maxNotions, and notionTransfers default cleanly
+    const legacyRaw = JSON.parse(exportSave(state));
+    delete legacyRaw.state.caves[cave.id].notionTransfers;
+    for (const critter of Object.values(legacyRaw.state.critters) as Array<Record<string, unknown>>) {
+      delete critter.notions;
+      delete critter.maxNotions;
+    }
+    const legacyImported = importSave(JSON.stringify(legacyRaw));
+    expect(legacyImported.ok).toBe(true);
+    if (!legacyImported.ok) return;
+    expect(legacyImported.saveFile.state.caves[cave.id].notionTransfers).toEqual([]);
+    for (const critter of Object.values(legacyImported.saveFile.state.critters)) {
+      expect(critter.notions).toEqual([]);
+      expect(critter.maxNotions).toBe(3);
+    }
+  });
 });

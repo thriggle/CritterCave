@@ -24,6 +24,7 @@ import {
 import {
   buildCaveJobBoard,
   calculateCaveFoodReserve,
+  cleanupStaleNotionTransfers,
   getShamanContemplationCandidates,
   selectShamanContemplationNotion,
   setCaveAutoForageThreshold,
@@ -44,9 +45,13 @@ import {
   unequipSlotOnCritter
 } from '../src/sim/logistics';
 import { dispatchSurfaceForage, resolveMissionChoice } from '../src/sim/missions';
+import { NOTION_CATALOG } from '../src/data/progression';
 import {
   computeFlawedImaginationChance,
+  dismissShamanNotion,
+  isNotionAvailableToSpark,
   promoteNotionToIdea,
+  sparkNotionForCritter,
   startTabletDecoding,
   stepCritterReflection,
   stepNotionSparking,
@@ -252,7 +257,7 @@ describe('Cave Mode Digging, Physical Hauling, Food Loop, Foraging, & Starvation
 
     // Autonomous targeted trips targeting bugs & firewood until grub_farm Notion sparks
     let trips = 0;
-    while (!state.progression.notions.some((n) => n.defId === 'grub_farm') && trips < 12) {
+    while (!shaman.notions.some((n) => n.defId === 'grub_farm') && trips < 12) {
       trips += 1;
       const res = dispatchSurfaceForage(state, shaman.id, {
         filterCategories: ['bugs', 'firewood'],
@@ -262,7 +267,7 @@ describe('Cave Mode Digging, Physical Hauling, Food Loop, Foraging, & Starvation
       stepSimulationMany(state, 420);
     }
 
-    expect(state.progression.notions.some((n) => n.defId === 'grub_farm')).toBe(true);
+    expect(shaman.notions.some((n) => n.defId === 'grub_farm')).toBe(true);
     expect(state.progression.facts).not.toContain('grub_farm');
     expect(shaman.witnessedEvents.length).toBeGreaterThan(0);
   });
@@ -527,7 +532,7 @@ describe('Phase 1.5 Data Model Alignment: Gear, Derived Stealth, Healing, Filter
     expect(sparkNotionIfMissing(state, 'grub_farm', shaman.id)).toBe(true);
     expect(state.progression.facts).not.toContain('grub_farm');
 
-    const promoted = promoteNotionToIdea(state, 'grub_farm');
+    const promoted = promoteNotionToIdea(state, shaman.id, 'grub_farm');
     expect(promoted.ok).toBe(true);
     expect(Object.keys(state.progression.activeIdeas).length).toBe(1);
 
@@ -565,10 +570,17 @@ describe('Phase 1.5 Data Model Alignment: Gear, Derived Stealth, Healing, Filter
     delete cave.chambers['chamber_starter'].slots[0].stored.grubs;
     syncCaveStockpiles(cave, state.critters);
 
-    for (let i = 0; i < 60 && !state.progression.notions.some((n) => n.defId === 'grub_farm'); i++) {
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const hasGrubFarmNotion = () =>
+      Object.values(state.critters).some((c) => c.notions.some((n) => n.defId === 'grub_farm'));
+    for (let i = 0; i < 60 && !hasGrubFarmNotion(); i++) {
+      // Simulate player dismissing non-urgent notions when starving so the 3-slot cap never blocks re-rolling
+      if (shaman.notions.length >= 3) {
+        shaman.notions = [];
+      }
       stepNotionSparking(state);
     }
-    expect(state.progression.notions.some((n) => n.defId === 'grub_farm')).toBe(true);
+    expect(hasGrubFarmNotion()).toBe(true);
   });
 
   it('vents shallow Fire Pit smoke while deep Fire Pits trap smoke underground', () => {
@@ -663,6 +675,7 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
     const shaman = Object.values(state.critters)[0];
     shaman.traits.awareness = 10;
     shaman.traits.selfReflection = 10;
+    shaman.notions = [];
 
     // 1. Direct Observation from witnessTag ('chamber_dug')
     let observed = false;
@@ -670,10 +683,10 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
       observed = trySparkNotionFromObservation(state, shaman, 'chamber_dug');
     }
     expect(observed).toBe(true);
-    expect(state.progression.notions.some((n) => n.source === 'observation')).toBe(true);
+    expect(shaman.notions.some((n) => n.source === 'observation')).toBe(true);
 
     // 2. Downtime Reflection from unreflected witnessedEvent ('foraged_grubs')
-    state.progression.notions = state.progression.notions.filter((n) => n.defId !== 'grub_farm');
+    shaman.notions = shaman.notions.filter((n) => n.defId !== 'grub_farm');
     let reflectedSpark = false;
     for (let i = 0; i < 20 && !reflectedSpark; i++) {
       recordWitnessedEvent(
@@ -688,7 +701,7 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
     expect(reflectedSpark).toBe(true);
     expect(shaman.witnessedEvents[0].reflected).toBe(true);
     expect(
-      state.progression.notions.some((n) => n.defId === 'grub_farm' && n.source === 'reflection')
+      shaman.notions.some((n) => n.defId === 'grub_farm' && n.source === 'reflection')
     ).toBe(true);
   });
 
@@ -713,14 +726,19 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
     expect(lowGroundedFlawChance).toBeGreaterThan(0.45);
     expect(highGroundedFlawChance).toBeLessThan(0.1);
 
-    // Low-rationality novice eventually dreams up a flawed misconception
+    // Low-rationality novice eventually dreams up a flawed misconception once large_chambers is built
+    state.progression.facts.push('large_chambers');
+    cave.chambers['chamber_starter'].size = 'large';
     shaman.traits.rationality = 1;
     shaman.domainExperience.earth = 0;
+    shaman.notions = [];
     let flawedId: string | null = null;
     for (let i = 0; i < 40 && !flawedId; i++) {
       const res = trySparkImaginedNotion(state, shaman, 'earth');
       if (res.sparked && res.isFlawed) {
         flawedId = res.defId;
+      } else if (res.sparked) {
+        shaman.notions = [];
       }
     }
     expect(flawedId).toBe('flawed_hollow_pillars');
@@ -730,7 +748,7 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
     const factsBefore = [...state.progression.facts];
     const earthXpBefore = shaman.domainExperience.earth;
 
-    const promoted = promoteNotionToIdea(state, flawedId!);
+    const promoted = promoteNotionToIdea(state, shaman.id, flawedId!);
     expect(promoted.ok).toBe(true);
     assignCritterToTarget(state, shaman.id, 'chamber', ws.id, 0);
     stepSimulationMany(state, 500);
@@ -758,7 +776,9 @@ describe('Phase 2: 3-Mechanism Cognitive Progression, Flawed Sifting, Crafting, 
     addItemCount(stash, 'gold', 2);
     stepSimulationMany(state, 5);
     expect(state.progression.facts).not.toContain('treasure_horde');
-    expect(state.progression.notions.some((n) => n.defId === 'treasure_horde')).toBe(true);
+    expect(
+      Object.values(state.critters).some((c) => c.notions.some((n) => n.defId === 'treasure_horde'))
+    ).toBe(true);
 
     // Build Workshop + Armory and stock raw crafting materials
     const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
@@ -1078,7 +1098,9 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     delete eState.critters[eShaman.id]; // Founding Shaman perished!
 
     stepSimulationMany(eState, 5);
-    expect(eState.progression.notions.some((n) => n.defId === 'shaman_regalia')).toBe(true);
+    expect(
+      Object.values(eState.critters).some((c) => c.notions.some((n) => n.defId === 'shaman_regalia'))
+    ).toBe(true);
     // Surviving worker (even non-gifted) can claim Workshop in 0-Shaman emergency and self-awaken
     expect(assignCritterToTarget(eState, eWorker.id, 'chamber', eWs.id, 0).ok).toBe(true);
     eWorker.apprenticeshipProgress = 98;
@@ -1376,5 +1398,455 @@ describe('Returning Forager Cargo Preservation & Unbuildable Site Release', () =
     // Now 2 wood reserved by Fire Pit + 2 wood reserved by Grub-Prod Stick = 4 committed -> Grub Farm still rejected!
     const thirdAttempt = queueSlotComponentBuild(state, chB.id, 0, 'grub_farm');
     expect(thirdAttempt.ok).toBe(false);
+  });
+});
+
+describe('Per-Critter Notion Inventories & Workshop Transfer System', () => {
+  it('enforces the 3-notion cap across observation, reflection (preserving unreflected memory), and imagination', () => {
+    const start = startQuickStartDay1(createTitleGameState(9801), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    worker.traits.awareness = 10;
+    worker.traits.selfReflection = 10;
+    worker.traits.imagination = 10;
+    worker.notions = [];
+
+    expect(sparkNotionForCritter(state, worker, 'grub_farm', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, worker, 'fire_pit', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, worker, 'egg_nest', 'observation')).toBe(true);
+    expect(worker.notions.length).toBe(3);
+    expect(state.progression.notions.length).toBe(0);
+
+    // 4th notion rejected directly
+    expect(sparkNotionForCritter(state, worker, 'camp_craft', 'observation')).toBe(false);
+    // Observation short-circuits
+    expect(trySparkNotionFromObservation(state, worker, 'chamber_dug')).toBe(false);
+    // Reflection short-circuits BEFORE flipping unreflected.reflected = true
+    recordWitnessedEvent(
+      state,
+      worker,
+      'herbology',
+      'foraged_grubs',
+      'Observed plump grubs beneath damp bark.'
+    );
+    expect(stepCritterReflection(state, worker)).toBe(false);
+    expect(worker.witnessedEvents[0].reflected).toBe(false);
+    // Imagination short-circuits
+    expect(trySparkImaginedNotion(state, worker, 'earth')).toEqual({
+      sparked: false,
+      defId: null,
+      isFlawed: false
+    });
+    expect(worker.notions.length).toBe(3);
+  });
+
+  it('reserves a Shaman slot immediately when Submitter A claims convey_notion so Submitter B cannot also claim it', () => {
+    const start = startQuickStartDay1(createTitleGameState(9802), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const submitterA = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    const submitterB: typeof submitterA = {
+      ...JSON.parse(JSON.stringify(submitterA)),
+      id: 'critter_sub_b',
+      name: 'BrambleB'
+    };
+    state.critters[submitterB.id] = submitterB;
+
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+    addItemCount(cave.chambers['chamber_starter'].slots[0].stored, 'grubs', 30);
+    syncCaveStockpiles(cave, state.critters);
+
+    // Fill Shaman to 2/3 notions -> exactly 1 open slot out of 3
+    // (Day 1 starts with hide_the_door; foraging is already a baseline fact)
+    expect(shaman.notions.length).toBe(1);
+    expect(sparkNotionForCritter(state, shaman, 'tall_folk_noise', 'observation')).toBe(true);
+    expect(shaman.notions.length).toBe(2);
+    shaman.needs.hunger = 90;
+    shaman.needs.energy = 90;
+    submitterA.needs.hunger = 90;
+    submitterA.needs.energy = 90;
+    submitterB.needs.hunger = 90;
+    submitterB.needs.energy = 90;
+    submitterA.notions = [];
+    submitterB.notions = [];
+    // Give both workers conveyable notions while disabling study_heal duty to verify it is not gated
+    submitterA.jobDuties.study_heal = false;
+    submitterB.jobDuties.study_heal = false;
+    expect(sparkNotionForCritter(state, submitterA, 'grub_farm', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, submitterB, 'fire_pit', 'observation')).toBe(true);
+
+    // Shaman pinned at ws so convey_notion is the only open job
+    assignCritterToTarget(state, shaman.id, 'chamber', ws.id, 0);
+
+    const beforeJobs = buildCaveJobBoard(state, cave).filter((j) => j.kind === 'convey_notion');
+    expect(beforeJobs.length).toBe(1);
+    expect(beforeJobs[0].openSeats).toBe(1);
+
+    stepJobBoardAssignments(state);
+
+    expect(cave.notionTransfers?.length).toBe(1);
+    const afterJobs = buildCaveJobBoard(state, cave).filter((j) => j.kind === 'convey_notion');
+    expect(afterJobs.length).toBe(0);
+    const claimingWorkers = [submitterA, submitterB].filter(
+      (c) => c.assignment.mode === 'chamber' && c.assignment.targetId === ws.id
+    );
+    expect(claimingWorkers.length).toBe(1);
+    expect(cave.notionTransfers![0].submitterId).toBe(claimingWorkers[0].id);
+  });
+
+  it('respects Shaman pondering/sleeping priority before completing the 20-tick workshop rendezvous', () => {
+    const start = startQuickStartDay1(createTitleGameState(9803), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const submitter = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+
+    shaman.notions = [];
+    submitter.notions = [];
+    expect(sparkNotionForCritter(state, shaman, 'egg_nest', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, submitter, 'grub_farm', 'observation')).toBe(true);
+    const conveyedInstanceId = submitter.notions[0].id;
+
+    // Queue an active Idea for the Shaman so Shaman is busy pondering
+    const promoted = promoteNotionToIdea(state, shaman.id, 'egg_nest');
+    expect(promoted.ok).toBe(true);
+    const ideaId = promoted.ok ? promoted.ideaId : '';
+    state.progression.activeIdeas[ideaId].progress =
+      state.progression.activeIdeas[ideaId].requiredProgress - 15;
+
+    // Also make Shaman drowsy first to verify sleep finishes before receiving_notion
+    shaman.needs.energy = 10;
+    shaman.needs.hunger = 90;
+    submitter.needs.energy = 95;
+    submitter.needs.hunger = 95;
+    addItemCount(cave.chambers['chamber_starter'].slots[0].stored, 'grubs', 30);
+    syncCaveStockpiles(cave, state.critters);
+
+    assignCritterToTarget(state, shaman.id, 'chamber', ws.id, 0);
+    stepJobBoardAssignments(state);
+    expect(cave.notionTransfers?.length).toBe(1);
+
+    // While Shaman is sleeping, transfer must NOT progress even after submitter arrives
+    stepSimulationMany(state, 40);
+    expect(shaman.activity === 'sleeping_bed' || shaman.activity === 'sleeping_floor').toBe(true);
+    expect(cave.notionTransfers?.length).toBe(1);
+    expect(cave.notionTransfers![0].progressTicks).toBe(0);
+
+    // Wake Shaman right into the workshop with the Idea still nearly done -> pondering finishes before receiving
+    shaman.needs.energy = 98;
+    shaman.activity = 'idle';
+    shaman.location.chamberId = ws.id;
+    shaman.location.movingToChamberId = null;
+    shaman.location.pathQueue = [];
+    submitter.location.chamberId = ws.id;
+    submitter.location.movingToChamberId = null;
+    submitter.location.pathQueue = [];
+
+    stepSimulationMany(state, 5);
+    expect(Object.keys(state.progression.activeIdeas).length).toBe(1);
+    expect(shaman.activity).toBe('working');
+    expect(cave.notionTransfers?.length).toBe(1);
+    expect(cave.notionTransfers![0].progressTicks).toBe(0);
+
+    // Step until pondering completes and the 20-tick rendezvous transfers the notion
+    stepSimulationMany(state, 60);
+    expect(state.progression.facts).toContain('egg_nest');
+    expect(cave.notionTransfers?.length).toBe(0);
+    expect(submitter.notions.length).toBe(0);
+    expect(shaman.notions.some((n) => n.id === conveyedInstanceId && n.defId === 'grub_farm')).toBe(
+      true
+    );
+    expect(submitter.assignment.mode).toBe('idle');
+    expect(state.eventLog.some((e) => e.text.includes('conveyed'))).toBe(true);
+  });
+
+  it('suspends a submitter transfer on sleep/eat so another critter can take the slot, then re-claims afterward', () => {
+    const start = startQuickStartDay1(createTitleGameState(9804), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const subA = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    const subB: typeof subA = {
+      ...JSON.parse(JSON.stringify(subA)),
+      id: 'critter_sub_b',
+      name: 'MossB'
+    };
+    state.critters[subB.id] = subB;
+
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+    addItemCount(cave.chambers['chamber_starter'].slots[0].stored, 'grubs', 30);
+    syncCaveStockpiles(cave, state.critters);
+
+    // Fill Shaman to 2/3 notions -> 1 open slot
+    expect(shaman.notions.length).toBe(1);
+    expect(sparkNotionForCritter(state, shaman, 'tall_folk_noise', 'observation')).toBe(true);
+    expect(shaman.notions.length).toBe(2);
+    shaman.needs.hunger = 95;
+    shaman.needs.energy = 95;
+    assignCritterToTarget(state, shaman.id, 'chamber', ws.id, 0);
+
+    subA.notions = [];
+    subB.notions = [];
+    expect(sparkNotionForCritter(state, subA, 'grub_farm', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, subB, 'fire_pit', 'observation')).toBe(true);
+
+    // Submitter A claims the single open slot first (Sub B lacks energy momentarily)
+    subA.needs.energy = 90;
+    subA.needs.hunger = 90;
+    subB.needs.energy = 20;
+    subB.needs.hunger = 90;
+    stepJobBoardAssignments(state);
+    expect(cave.notionTransfers?.length).toBe(1);
+    expect(cave.notionTransfers![0].submitterId).toBe(subA.id);
+
+    // Submitter A gets tired -> releases transfer & sleeps; Submitter A keeps its notion!
+    subA.needs.energy = 10;
+    stepSimulationMany(state, 1);
+    expect(cave.notionTransfers?.length).toBe(0);
+    expect(subA.assignment.mode).toBe('idle');
+    expect(subA.notions.some((n) => n.defId === 'grub_farm')).toBe(true);
+
+    // Now Submitter B wakes with full energy and can claim the freed slot!
+    subB.needs.energy = 95;
+    subB.activity = 'idle';
+    subB.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+    stepJobBoardAssignments(state);
+    expect(cave.notionTransfers?.length).toBe(1);
+    expect(cave.notionTransfers![0].submitterId).toBe(subB.id);
+
+    // Release B manually (simulating a free slot remaining open), recover A, and confirm A re-claims!
+    subB.needs.hunger = 10;
+    subB.carriedRations = [];
+    stepSimulationMany(state, 1);
+    expect(cave.notionTransfers?.length).toBe(0);
+    expect(subB.notions.some((n) => n.defId === 'fire_pit')).toBe(true);
+
+    subA.needs.energy = 95;
+    subA.needs.hunger = 95;
+    subA.activity = 'idle';
+    subB.needs.energy = 20;
+    stepJobBoardAssignments(state);
+    expect(cave.notionTransfers?.length).toBe(1);
+    expect(cave.notionTransfers![0].submitterId).toBe(subA.id);
+  });
+
+  it('wipes a completed valid Fact or sifted flawed misconception from all critters and cancels in-flight transfers', () => {
+    const start = startQuickStartDay1(createTitleGameState(9805), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+
+    shaman.notions = [];
+    worker.notions = [];
+    shaman.needs.hunger = 95;
+    shaman.needs.energy = 95;
+    worker.needs.hunger = 95;
+    worker.needs.energy = 95;
+
+    // 1. Valid Fact completion wipes grub_farm from worker & cancels in-flight transfer
+    expect(sparkNotionForCritter(state, shaman, 'grub_farm', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, worker, 'grub_farm', 'observation')).toBe(true);
+    const workerNotionId = worker.notions[0].id;
+    cave.notionTransfers = [
+      {
+        id: 'transfer_valid_1',
+        workshopChamberId: ws.id,
+        workshopSlotIndex: 0,
+        shamanId: shaman.id,
+        submitterId: worker.id,
+        notionInstanceId: workerNotionId,
+        defId: 'grub_farm',
+        progressTicks: 5
+      }
+    ];
+    worker.activity = 'conveying_notion';
+    worker.assignment = { mode: 'chamber', targetId: ws.id, slotIndex: 0, pinned: false };
+
+    const validIdea = promoteNotionToIdea(state, shaman.id, 'grub_farm');
+    expect(validIdea.ok).toBe(true);
+    if (!validIdea.ok) return;
+    state.progression.activeIdeas[validIdea.ideaId].progress =
+      state.progression.activeIdeas[validIdea.ideaId].requiredProgress - 1;
+    assignCritterToTarget(state, shaman.id, 'chamber', ws.id, 0);
+    shaman.location.chamberId = ws.id;
+    shaman.location.movingToChamberId = null;
+
+    stepSimulationMany(state, 5);
+    expect(state.progression.facts).toContain('grub_farm');
+    expect(worker.notions.some((n) => n.defId === 'grub_farm')).toBe(false);
+    expect(shaman.notions.some((n) => n.defId === 'grub_farm')).toBe(false);
+    expect(cave.notionTransfers.length).toBe(0);
+    expect(worker.activity).toBe('idle');
+    expect(worker.assignment.mode).toBe('idle');
+
+    // 2. Flawed misconception sifting wipes flawed_hollow_pillars from worker & cancels in-flight transfer
+    expect(sparkNotionForCritter(state, shaman, 'flawed_hollow_pillars', 'imagination')).toBe(true);
+    expect(sparkNotionForCritter(state, worker, 'flawed_hollow_pillars', 'imagination')).toBe(true);
+    const flawedWorkerId = worker.notions[0].id;
+    cave.notionTransfers = [
+      {
+        id: 'transfer_flawed_1',
+        workshopChamberId: ws.id,
+        workshopSlotIndex: 0,
+        shamanId: shaman.id,
+        submitterId: worker.id,
+        notionInstanceId: flawedWorkerId,
+        defId: 'flawed_hollow_pillars',
+        progressTicks: 5
+      }
+    ];
+    worker.activity = 'conveying_notion';
+    worker.assignment = { mode: 'chamber', targetId: ws.id, slotIndex: 0, pinned: false };
+
+    const flawedIdea = promoteNotionToIdea(state, shaman.id, 'flawed_hollow_pillars');
+    expect(flawedIdea.ok).toBe(true);
+    if (!flawedIdea.ok) return;
+    state.progression.activeIdeas[flawedIdea.ideaId].progress =
+      state.progression.activeIdeas[flawedIdea.ideaId].requiredProgress - 1;
+
+    stepSimulationMany(state, 5);
+    expect(state.progression.siftedNotionIds).toContain('flawed_hollow_pillars');
+    expect(worker.notions.some((n) => n.defId === 'flawed_hollow_pillars')).toBe(false);
+    expect(shaman.notions.some((n) => n.defId === 'flawed_hollow_pillars')).toBe(false);
+    expect(cave.notionTransfers.length).toBe(0);
+    expect(worker.activity).toBe('idle');
+    expect(worker.assignment.mode).toBe('idle');
+
+    cleanupStaleNotionTransfers(state, cave);
+  });
+
+  it('dismissShamanNotion frees a slot and immediately re-exposes convey_notion on the job board', () => {
+    const start = startQuickStartDay1(createTitleGameState(9806), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+    void ws;
+
+    // Fill Shaman to 3/3 notions (Day 1 starts with 1/3: hide_the_door)
+    expect(sparkNotionForCritter(state, shaman, 'grub_farm', 'observation')).toBe(true);
+    expect(sparkNotionForCritter(state, shaman, 'egg_nest', 'observation')).toBe(true);
+    expect(shaman.notions.length).toBe(3);
+
+    expect(buildCaveJobBoard(state, cave).filter((j) => j.kind === 'convey_notion').length).toBe(0);
+    expect(getShamanContemplationCandidates(state, 3)?.candidates.length).toBe(3);
+
+    const targetId = shaman.notions[0].id;
+    const dismissed = dismissShamanNotion(state, shaman.id, targetId);
+    expect(dismissed.ok).toBe(true);
+    expect(shaman.notions.length).toBe(2);
+    expect(state.eventLog.some((e) => e.text.includes('dismissed'))).toBe(true);
+
+    const conveyJobs = buildCaveJobBoard(state, cave).filter((j) => j.kind === 'convey_notion');
+    expect(conveyJobs.length).toBe(1);
+    expect(conveyJobs[0].openSeats).toBe(1);
+
+    // Dismiss remaining notions -> Contemplation badge/prompt hides cleanly
+    dismissShamanNotion(state, shaman.id, shaman.notions[0].id);
+    dismissShamanNotion(state, shaman.id, shaman.notions[0].id);
+    expect(shaman.notions.length).toBe(0);
+    expect(getShamanContemplationCandidates(state, 3)).toBeNull();
+  });
+
+  it('hard-gates brood, clayworks, fire smoke, hollow pillars, and biggest hat notions on required facts and built structures', () => {
+    const start = startQuickStartDay1(createTitleGameState(9807), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+
+    // Initially none of the gated notions can spark — egg_nest itself remains available
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.egg_nest, cave)).toBe(true);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.brood_discipline, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.shell_heraldry, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_painted_shells, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_croak_serenade, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.clayworks, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_smoke_blanket, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_hollow_pillars, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_biggest_hat, cave)).toBe(false);
+
+    // Observation cannot spark gated brood or clayworks notions before prerequisites are met
+    // (even though egg_nest / hide_the_door remain eligible for egg_laid / built_fire_pit)
+    shaman.notions = [];
+    shaman.traits.awareness = 10;
+    shaman.traits.imagination = 10;
+    shaman.traits.rationality = 1;
+    const gatedIds = new Set([
+      'brood_discipline',
+      'shell_heraldry',
+      'flawed_painted_shells',
+      'flawed_croak_serenade',
+      'clayworks',
+      'flawed_smoke_blanket',
+      'flawed_hollow_pillars',
+      'flawed_biggest_hat'
+    ]);
+    for (let i = 0; i < 20; i++) {
+      trySparkNotionFromObservation(state, shaman, 'egg_laid');
+      trySparkNotionFromObservation(state, shaman, 'built_fire_pit');
+      trySparkImaginedNotion(state, shaman);
+      expect(shaman.notions.some((n) => gatedIds.has(n.defId))).toBe(false);
+      shaman.notions = [];
+    }
+
+    // Fact alone is NOT enough for room-gated notions
+    state.progression.facts.push('egg_nest', 'fire_pit', 'large_chambers', 'shaman_regalia');
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.brood_discipline, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.clayworks, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_hollow_pillars, cave)).toBe(false);
+    // shaman_regalia Fact IS enough for flawed_biggest_hat
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_biggest_hat, cave)).toBe(true);
+
+    // Under-construction slots still do NOT satisfy requiredBuiltComponents
+    const room = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, [null, null]);
+    room.size = 'large';
+    room.excavated = true;
+    room.slots[0].buildingComponent = 'egg_nest';
+    room.slots[1].buildingComponent = 'fire_pit';
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.brood_discipline, cave)).toBe(false);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.clayworks, cave)).toBe(false);
+    // Excavated large chamber satisfies flawed_hollow_pillars
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_hollow_pillars, cave)).toBe(true);
+
+    // Finishing the rooms (even unlit fire_pit) unlocks the gated notions
+    room.slots[0].buildingComponent = null;
+    room.slots[0].component = 'egg_nest';
+    room.slots[1].buildingComponent = null;
+    room.slots[1].component = 'fire_pit';
+    room.slots[1].lit = false;
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.brood_discipline, cave)).toBe(true);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.shell_heraldry, cave)).toBe(true);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_painted_shells, cave)).toBe(true);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_croak_serenade, cave)).toBe(true);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.clayworks, cave)).toBe(true);
+    expect(isNotionAvailableToSpark(state, NOTION_CATALOG.flawed_smoke_blanket, cave)).toBe(true);
+
+    // Direct sparkNotionForCritter remains usable for tests and God Mode
+    expect(sparkNotionForCritter(state, shaman, 'clayworks', 'observation')).toBe(true);
   });
 });

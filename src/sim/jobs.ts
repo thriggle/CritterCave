@@ -1,5 +1,6 @@
 import { COMPONENT_CATALOG } from '../data/components';
 import {
+  DEFAULT_MAX_NOTIONS,
   HUNGER_DRAIN_PER_TICK_ADULT,
   HUNGER_DRAIN_PER_TICK_HATCHLING,
   MAX_CONCURRENT_AUTO_FORAGERS,
@@ -14,9 +15,11 @@ import {
   ChamberSlot,
   CognitiveDomain,
   Critter,
+  CritterNotion,
   ForageCategoryTag,
   GameState,
-  JobDuty
+  JobDuty,
+  NotionTransfer
 } from '../types/state';
 import { addLog } from './factory';
 import { findShortestPath } from './graph';
@@ -24,6 +27,7 @@ import { assignCritterToTarget } from './logistics';
 import { dispatchSurfaceForage } from './missions';
 import { hasPendingWorkshopWork, promoteNotionToIdea } from './progression';
 import { getItemCount, hasAnyItems, sumFoodCount } from './resources';
+import { nextId } from './rng';
 import {
   createDefaultJobDuties,
   getEffectiveDomainSkill,
@@ -41,6 +45,8 @@ export type CaveJobKind =
   | 'workshop_study'
   | 'workshop_heal'
   | 'workshop_apprentice'
+  | 'convey_notion'
+  | 'receive_notion'
   | 'tend_grub_farm'
   | 'tend_egg_nest';
 
@@ -56,6 +62,8 @@ export interface CaveJob {
   openSeats: number;
   requiresShaman?: boolean;
   requiresGiftedWorker?: boolean;
+  targetShamanId?: string;
+  requiredCritterId?: string;
 }
 
 export interface FoodReserveSummary {
@@ -170,6 +178,121 @@ function slotHasCraftMaterials(cave: Cave, slot: ChamberSlot): boolean {
   );
 }
 
+function getCaveNotionTransfers(cave: Cave): NotionTransfer[] {
+  if (!Array.isArray(cave.notionTransfers)) {
+    cave.notionTransfers = [];
+  }
+  return cave.notionTransfers;
+}
+
+/**
+ * Drops any invalid/stale notion transfer reservations and resets affected critters cleanly.
+ */
+export function cleanupStaleNotionTransfers(state: GameState, cave: Cave): void {
+  const transfers = getCaveNotionTransfers(cave);
+  if (transfers.length === 0) return;
+
+  const kept: NotionTransfer[] = [];
+  const dropped: NotionTransfer[] = [];
+
+  for (const t of transfers) {
+    const shaman = state.critters[t.shamanId];
+    const submitter = state.critters[t.submitterId];
+    const wsChamber = cave.chambers[t.workshopChamberId];
+    const wsSlot = wsChamber?.slots[t.workshopSlotIndex];
+
+    const workshopValid = Boolean(
+      wsChamber &&
+        wsChamber.excavated &&
+        wsSlot &&
+        wsSlot.component === 'shaman_workshop' &&
+        !wsSlot.buildingComponent
+    );
+    const participantsValid = Boolean(
+      shaman &&
+        shaman.needs.health > 0 &&
+        shaman.role === 'shaman' &&
+        shaman.caveId === cave.id &&
+        submitter &&
+        submitter.needs.health > 0 &&
+        submitter.caveId === cave.id
+    );
+    const submitterHasNotion = Boolean(
+      submitter && (submitter.notions ?? []).some((n) => n.id === t.notionInstanceId)
+    );
+    const shamanCanReceive = Boolean(
+      shaman &&
+        !(shaman.notions ?? []).some((n) => n.defId === t.defId) &&
+        (shaman.notions?.length ?? 0) < (shaman.maxNotions ?? DEFAULT_MAX_NOTIONS)
+    );
+
+    if (workshopValid && participantsValid && submitterHasNotion && shamanCanReceive) {
+      kept.push(t);
+    } else {
+      dropped.push(t);
+    }
+  }
+
+  if (dropped.length === 0) return;
+  cave.notionTransfers = kept;
+
+  for (const t of dropped) {
+    const submitter = state.critters[t.submitterId];
+    if (
+      submitter &&
+      submitter.needs.health > 0 &&
+      !kept.some((other) => other.submitterId === submitter.id)
+    ) {
+      if (submitter.activity === 'conveying_notion') {
+        submitter.activity = 'idle';
+      }
+      if (
+        submitter.assignment.mode === 'chamber' &&
+        !submitter.assignment.pinned &&
+        submitter.assignment.targetId === t.workshopChamberId &&
+        submitter.assignment.slotIndex === t.workshopSlotIndex
+      ) {
+        submitter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      }
+    }
+
+    const shaman = state.critters[t.shamanId];
+    if (
+      shaman &&
+      shaman.needs.health > 0 &&
+      !kept.some((other) => other.shamanId === shaman.id)
+    ) {
+      if (shaman.activity === 'receiving_notion') {
+        shaman.activity = 'idle';
+      }
+      if (
+        shaman.assignment.mode === 'chamber' &&
+        !shaman.assignment.pinned &&
+        shaman.assignment.targetId === t.workshopChamberId &&
+        shaman.assignment.slotIndex === t.workshopSlotIndex
+      ) {
+        shaman.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      }
+    }
+  }
+}
+
+function findConveyableNotion(
+  critter: Critter,
+  shaman: Critter,
+  transfers: NotionTransfer[]
+): CritterNotion | null {
+  const notions = critter.notions ?? [];
+  if (notions.length === 0) return null;
+
+  for (const n of notions) {
+    if ((shaman.notions ?? []).some((sn) => sn.defId === n.defId)) continue;
+    if (transfers.some((t) => t.shamanId === shaman.id && t.defId === n.defId)) continue;
+    return n;
+  }
+  return null;
+}
+
 /**
  * Builds the live list of open jobs in `cave` for idle Free-Agent critters to poll.
  */
@@ -182,6 +305,8 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
   if (adults.length === 0) return jobs;
 
   const livingShamans = adults.filter((c) => c.role === 'shaman');
+  const transfers = getCaveNotionTransfers(cave);
+  const activeSubmitterIds = new Set(transfers.map((t) => t.submitterId));
   const reserve = calculateCaveFoodReserve(state, cave);
   cave.foodReserveDays = reserve.remainingDays;
 
@@ -331,9 +456,11 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           });
         }
       } else if (slot.component === 'shaman_workshop') {
+        const workStaff = slotStaff.filter((w) => !activeSubmitterIds.has(w.id));
+
         if (livingShamans.length === 0) {
           // Emergency 0-Shaman Self-Awakening seat
-          if (slotStaff.length === 0) {
+          if (workStaff.length === 0) {
             jobs.push({
               id: `job:self_awaken:${ch.id}:${slot.index}`,
               kind: 'workshop_study',
@@ -347,8 +474,8 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             });
           }
         } else {
-          const hasShamanHere = slotStaff.some((w) => w.role === 'shaman');
-          const hasApprenticeHere = slotStaff.some((w) => w.role === 'worker');
+          const hasShamanHere = workStaff.some((w) => w.role === 'shaman');
+          const hasApprenticeHere = workStaff.some((w) => w.role === 'worker');
 
           if (!hasShamanHere && (hasPendingStudy || hasInjuredPatients || hasApprenticeHere)) {
             jobs.push({
@@ -367,7 +494,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             });
           }
 
-          if (hasRegaliaFact && hasShamanHere && !hasApprenticeHere && slotStaff.length < compDef.maxWorkers) {
+          if (hasRegaliaFact && hasShamanHere && !hasApprenticeHere && workStaff.length < compDef.maxWorkers) {
             jobs.push({
               id: `job:workshop_apprentice:${ch.id}:${slot.index}`,
               kind: 'workshop_apprentice',
@@ -380,6 +507,29 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               openSeats: 1,
               requiresGiftedWorker: true
             });
+          }
+
+          // Convey Notion jobs for each living Shaman with open contemplation slots
+          for (const shaman of livingShamans) {
+            const activeForShaman = transfers.filter((t) => t.shamanId === shaman.id).length;
+            const openSlots =
+              (shaman.maxNotions ?? DEFAULT_MAX_NOTIONS) -
+              (shaman.notions?.length ?? 0) -
+              activeForShaman;
+            if (openSlots > 0) {
+              jobs.push({
+                id: `job:convey_notion:${ch.id}:${slot.index}:${shaman.id}`,
+                kind: 'convey_notion',
+                label: `Report Notion to ${shaman.name} (${ch.name})`,
+                duty: 'study_heal',
+                domain: 'social',
+                chamberId: ch.id,
+                slotIndex: slot.index,
+                basePriority: 76,
+                openSeats: openSlots,
+                targetShamanId: shaman.id
+              });
+            }
           }
         }
       } else if (slot.component === 'egg_nest') {
@@ -407,6 +557,32 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
     }
   }
 
+  // 3. Receive Notion jobs for active reserved workshop transfers
+  for (const transfer of transfers) {
+    const shaman = state.critters[transfer.shamanId];
+    if (!shaman || shaman.needs.health <= 0 || shaman.role !== 'shaman') continue;
+    const alreadyAssignedHere =
+      shaman.assignment.mode === 'chamber' &&
+      shaman.assignment.targetId === transfer.workshopChamberId &&
+      shaman.assignment.slotIndex === transfer.workshopSlotIndex;
+    if (alreadyAssignedHere) continue;
+
+    const wsChamber = cave.chambers[transfer.workshopChamberId];
+    if (!wsChamber) continue;
+    jobs.push({
+      id: `job:receive_notion:${transfer.id}`,
+      kind: 'receive_notion',
+      label: `Receive Notion (${wsChamber.name})`,
+      duty: 'study_heal',
+      domain: 'social',
+      chamberId: transfer.workshopChamberId,
+      slotIndex: transfer.workshopSlotIndex,
+      basePriority: 85,
+      openSeats: 1,
+      requiredCritterId: transfer.shamanId
+    });
+  }
+
   jobs.sort((a, b) => b.basePriority - a.basePriority);
   return jobs;
 }
@@ -418,9 +594,18 @@ function releaseIdleAutoAssignments(state: GameState, cave: Cave, adults: Critte
   const livingShamans = adults.filter((c) => c.role === 'shaman');
   const hasStudy = hasPendingWorkshopWork(state);
   const hasInjured = living.some((c) => c.needs.health < 99);
+  const transfers = getCaveNotionTransfers(cave);
+  const activeTransferParticipantIds = new Set<string>();
+  const activeSubmitterIds = new Set<string>();
+  for (const t of transfers) {
+    activeTransferParticipantIds.add(t.submitterId);
+    activeTransferParticipantIds.add(t.shamanId);
+    activeSubmitterIds.add(t.submitterId);
+  }
 
   for (const critter of adults) {
     if (critter.assignment.mode !== 'chamber' || critter.assignment.pinned) continue;
+    if (activeTransferParticipantIds.has(critter.id)) continue;
     const ch = critter.assignment.targetId
       ? cave.chambers[critter.assignment.targetId]
       : undefined;
@@ -477,7 +662,9 @@ function releaseIdleAutoAssignments(state: GameState, cave: Cave, adults: Critte
       }
     } else if (slot.component === 'shaman_workshop') {
       const isCrafting = slotHasCraftMaterials(cave, slot);
-      const slotStaff = countStaffOnTarget(adults, ch.id, slot.index);
+      const slotStaff = countStaffOnTarget(adults, ch.id, slot.index).filter(
+        (w) => !activeSubmitterIds.has(w.id)
+      );
       const hasApprentice = slotStaff.some((w) => w.role === 'worker');
 
       if (critter.role === 'shaman') {
@@ -509,13 +696,18 @@ export function stepJobBoardAssignments(state: GameState): void {
     );
     if (adults.length === 0) continue;
 
+    cleanupStaleNotionTransfers(state, cave);
     releaseIdleAutoAssignments(state, cave, adults);
 
     const jobs = buildCaveJobBoard(state, cave);
     if (jobs.length === 0) continue;
 
+    const transfers = getCaveNotionTransfers(cave);
+    const activeSubmitterIds = new Set(transfers.map((t) => t.submitterId));
+
     const freeAgents = adults.filter((c) => {
       if (c.assignment.mode !== 'idle' || c.assignment.pinned) return false;
+      if (activeSubmitterIds.has(c.id)) return false;
       if (c.haulTask || c.carryingEggId || hasAnyItems(c.cargo)) return false;
       if (
         c.activity === 'sleeping_bed' ||
@@ -539,19 +731,70 @@ export function stepJobBoardAssignments(state: GameState): void {
     for (const job of jobs) {
       while (job.openSeats > 0) {
         let bestCritter: Critter | null = null;
+        let bestNotion: CritterNotion | null = null;
         let bestScore = -Infinity;
+
+        if (job.kind === 'convey_notion') {
+          const targetShaman = job.targetShamanId
+            ? state.critters[job.targetShamanId]
+            : undefined;
+          if (
+            !targetShaman ||
+            targetShaman.needs.health <= 0 ||
+            targetShaman.role !== 'shaman' ||
+            job.slotIndex === null
+          ) {
+            break;
+          }
+          const activeForShaman = transfers.filter((t) => t.shamanId === targetShaman.id).length;
+          if (
+            (targetShaman.notions?.length ?? 0) + activeForShaman >=
+            (targetShaman.maxNotions ?? DEFAULT_MAX_NOTIONS)
+          ) {
+            break;
+          }
+        }
 
         for (const c of freeAgents) {
           if (claimedCritterIds.has(c.id)) continue;
-          const duties = ensureCritterJobDuties(c);
-          if (!duties[job.duty]) continue;
 
-          if (job.requiresShaman && c.role !== 'shaman') continue;
-          if (job.requiresGiftedWorker && (c.role !== 'worker' || !isMentallyGifted(c).gifted)) {
+          if (job.kind === 'receive_notion') {
+            if (c.id !== job.requiredCritterId) continue;
+          } else if (job.kind === 'convey_notion') {
+            if (c.id === job.targetShamanId) continue;
+            if (transfers.some((t) => t.submitterId === c.id)) continue;
+            const targetShaman = job.targetShamanId
+              ? state.critters[job.targetShamanId]
+              : undefined;
+            if (!targetShaman) continue;
+            const conveyable = findConveyableNotion(c, targetShaman, transfers);
+            if (!conveyable) continue;
+
+            const path = findShortestPath(cave, c.location.chamberId, job.chamberId);
+            if (path === null) continue;
+
+            const score =
+              job.basePriority +
+              getEffectiveDomainSkill(c, job.domain) * 0.45 -
+              path.length * 3.5;
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestCritter = c;
+              bestNotion = conveyable;
+            }
             continue;
-          }
-          if (job.kind === 'auto_forage' && c.needs.health < 70) {
-            continue;
+          } else {
+            const duties = ensureCritterJobDuties(c);
+            if (!duties[job.duty]) continue;
+
+            if (job.requiresShaman && c.role !== 'shaman') continue;
+            if (job.requiresGiftedWorker && (c.role !== 'worker' || !isMentallyGifted(c).gifted)) {
+              continue;
+            }
+            if (job.kind === 'auto_forage' && c.needs.health < 70) {
+              continue;
+            }
           }
 
           const path = findShortestPath(cave, c.location.chamberId, job.chamberId);
@@ -573,6 +816,7 @@ export function stepJobBoardAssignments(state: GameState): void {
           if (score > bestScore) {
             bestScore = score;
             bestCritter = c;
+            bestNotion = null;
           }
         }
 
@@ -594,6 +838,34 @@ export function stepJobBoardAssignments(state: GameState): void {
           } else {
             claimedCritterIds.add(bestCritter.id);
           }
+        } else if (job.kind === 'convey_notion' && bestNotion && job.targetShamanId && job.slotIndex !== null) {
+          const newTransfer: NotionTransfer = {
+            id: nextId(state, 'transfer'),
+            workshopChamberId: job.chamberId,
+            workshopSlotIndex: job.slotIndex,
+            shamanId: job.targetShamanId,
+            submitterId: bestCritter.id,
+            notionInstanceId: bestNotion.id,
+            defId: bestNotion.defId,
+            progressTicks: 0
+          };
+          transfers.push(newTransfer);
+          const res = assignCritterToTarget(
+            state,
+            bestCritter.id,
+            'chamber',
+            job.chamberId,
+            job.slotIndex,
+            { pinned: false, forNotionTransfer: true }
+          );
+          if (res.ok) {
+            claimedCritterIds.add(bestCritter.id);
+            job.openSeats -= 1;
+          } else {
+            const rollbackIdx = transfers.findIndex((t) => t.id === newTransfer.id);
+            if (rollbackIdx >= 0) transfers.splice(rollbackIdx, 1);
+            claimedCritterIds.add(bestCritter.id);
+          }
         } else {
           const res = assignCritterToTarget(
             state,
@@ -601,7 +873,10 @@ export function stepJobBoardAssignments(state: GameState): void {
             'chamber',
             job.chamberId,
             job.slotIndex,
-            { pinned: false }
+            {
+              pinned: false,
+              forNotionTransfer: job.kind === 'receive_notion'
+            }
           );
           if (res.ok) {
             claimedCritterIds.add(bestCritter.id);
@@ -644,7 +919,6 @@ export function getShamanContemplationCandidates(
   if (!cave) return null;
 
   if (Object.keys(state.progression.activeIdeas).length > 0) return null;
-  if (state.progression.notions.length === 0) return null;
 
   // Find a built Shaman's Workshop in the active cave
   let wsChamberId: string | null = null;
@@ -662,9 +936,13 @@ export function getShamanContemplationCandidates(
   }
   if (!wsChamberId) return null;
 
-  // Find lead Shaman (prefer one already staffed at Workshop or idle, not off-map)
+  // Only consider living Shamans who currently hold at least 1 notion in their own inventory
   const shamans = Object.values(state.critters).filter(
-    (c) => c.caveId === cave.id && c.needs.health > 0 && c.role === 'shaman'
+    (c) =>
+      c.caveId === cave.id &&
+      c.needs.health > 0 &&
+      c.role === 'shaman' &&
+      (c.notions?.length ?? 0) > 0
   );
   if (shamans.length === 0) return null;
 
@@ -678,7 +956,8 @@ export function getShamanContemplationCandidates(
     shamans.find((s) => s.assignment.mode === 'idle') ??
     shamans[0];
 
-  const scored: ShamanContemplationCandidate[] = state.progression.notions
+  const shamanNotions = shaman.notions ?? [];
+  const scored: ShamanContemplationCandidate[] = shamanNotions
     .map((n) => {
       const def = NOTION_CATALOG[n.defId];
       const domain = def?.primaryDomain ?? 'arcane';
@@ -719,21 +998,22 @@ export function selectShamanContemplationNotion(
   notionId: string
 ): { ok: true; ideaId: string } | { ok: false; error: string } {
   const prompt = getShamanContemplationCandidates(state, 10);
-  const promoted = promoteNotionToIdea(state, notionId);
+  if (!prompt) {
+    return { ok: false, error: 'No Shaman has unpondered Notions ready to contemplate.' };
+  }
+  const promoted = promoteNotionToIdea(state, prompt.shamanId, notionId);
   if (!promoted.ok) return promoted;
 
-  if (prompt) {
-    const shaman = state.critters[prompt.shamanId];
-    if (shaman && shaman.assignment.mode !== 'mission') {
-      assignCritterToTarget(
-        state,
-        shaman.id,
-        'chamber',
-        prompt.workshopChamberId,
-        prompt.workshopSlotIndex,
-        { pinned: false }
-      );
-    }
+  const shaman = state.critters[prompt.shamanId];
+  if (shaman && shaman.assignment.mode !== 'mission') {
+    assignCritterToTarget(
+      state,
+      shaman.id,
+      'chamber',
+      prompt.workshopChamberId,
+      prompt.workshopSlotIndex,
+      { pinned: false }
+    );
   }
   return promoted;
 }

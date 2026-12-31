@@ -1,3 +1,4 @@
+import { AudioPrefs, DEFAULT_AUDIO_PREFS } from '../audio/audioManager';
 import { TICKS_PER_DAY } from '../data/constants';
 import { INTRO_LOOT_CATALOG } from '../data/introMap';
 import { NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
@@ -223,11 +224,94 @@ export function renderTopLeftHudHtml(state: GameState): string {
   `;
 }
 
+function renderAudioControlsHtml(
+  prefs: AudioPrefs,
+  popoverOpen: boolean
+): string {
+  const effectiveMuted = prefs.muted || prefs.masterVolume <= 0.001;
+  const masterPct = Math.round(prefs.masterVolume * 100);
+  const musicPct = Math.round(prefs.musicVolume * 100);
+  const ambientPct = Math.round(prefs.ambientVolume * 100);
+
+  return `
+    <div class="audio-control-group">
+      <button
+        data-action="toggle-audio-mute"
+        class="audio-mute-btn ${effectiveMuted ? 'btn-active' : ''}"
+        title="${effectiveMuted ? 'Unmute audio' : 'Mute audio'} (right-click for volume)"
+        aria-label="${effectiveMuted ? 'Unmute audio' : 'Mute audio'}"
+      >${effectiveMuted ? '🔇' : '🔊'}</button>
+      <button
+        data-action="toggle-audio-popover"
+        class="audio-chevron-btn ${popoverOpen ? 'btn-active' : ''}"
+        title="Audio volume settings"
+        aria-label="Audio volume settings"
+        aria-expanded="${popoverOpen}"
+      >▾</button>
+      ${
+        popoverOpen
+          ? `
+            <div class="audio-popover" role="group" aria-label="Audio volume controls">
+              <div class="audio-popover-title">Audio Levels</div>
+              <label class="audio-slider-row">
+                <span class="audio-slider-label">
+                  <span>Master</span>
+                  <span data-audio-val="masterVolume">${masterPct}%</span>
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="${masterPct}"
+                  data-audio-slider="masterVolume"
+                />
+              </label>
+              <label class="audio-slider-row">
+                <span class="audio-slider-label">
+                  <span>Music</span>
+                  <span data-audio-val="musicVolume">${musicPct}%</span>
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="${musicPct}"
+                  data-audio-slider="musicVolume"
+                />
+              </label>
+              <label class="audio-slider-row">
+                <span class="audio-slider-label">
+                  <span>Ambience</span>
+                  <span data-audio-val="ambientVolume">${ambientPct}%</span>
+                </span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="${ambientPct}"
+                  data-audio-slider="ambientVolume"
+                />
+              </label>
+            </div>
+          `
+          : ''
+      }
+    </div>
+  `;
+}
+
 export function renderTopRightHudHtml(
   state: GameState,
-  lastAutosaveLabel: string
+  lastAutosaveLabel: string,
+  audioPrefs: AudioPrefs = DEFAULT_AUDIO_PREFS,
+  audioPopoverOpen = false
 ): string {
   if (state.phase === 'title') return '';
+
+  const audioControlsHtml = renderAudioControlsHtml(audioPrefs, audioPopoverOpen);
 
   if (state.phase === 'intro') {
     return `
@@ -238,6 +322,7 @@ export function renderTopRightHudHtml(
         <button data-action="export-save">Export .json</button>
         <button data-action="import-save">Import .json</button>
         <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge (F9)</button>
+        ${audioControlsHtml}
       </div>
     `;
   }
@@ -264,6 +349,7 @@ export function renderTopRightHudHtml(
         title="Toggle guided tutorial milestone prompts"
       >📖 Tips</button>
       <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge (F9)</button>
+      ${audioControlsHtml}
     </div>
     <div class="control-row">
       <span class="small-note">Autosave: ${lastAutosaveLabel}</span>

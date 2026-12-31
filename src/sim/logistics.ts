@@ -36,6 +36,7 @@ import {
   canExpandChamberToLarge,
   distance2D,
   findShortestPath,
+  getReachableChambers,
   Point2D,
   updatePocketVisibility,
   validateFreeformDig
@@ -47,11 +48,13 @@ import {
   createEmptyInventory,
   findNearestItemSource,
   findNearestStorageForItem,
+  formatInventorySummary,
   getItemCount,
   getReservedCaveMaterialCount,
   getSlotMaxFitCount,
   hasAnyItems,
   sumInventoryBulk,
+  sumInventoryCount,
   sumTreasureCount,
   syncCaveStockpiles
 } from './resources';
@@ -362,6 +365,31 @@ export function cancelOrDismantleSlot(
       }
     }
 
+    if (Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
+      const cancelled = cave.notionTransfers.filter(
+        (t) => t.workshopChamberId === chamberId && t.workshopSlotIndex === slotIndex
+      );
+      if (cancelled.length > 0) {
+        cave.notionTransfers = cave.notionTransfers.filter(
+          (t) => !(t.workshopChamberId === chamberId && t.workshopSlotIndex === slotIndex)
+        );
+        for (const t of cancelled) {
+          const submitter = state.critters[t.submitterId];
+          if (submitter && submitter.activity === 'conveying_notion') {
+            submitter.activity = 'idle';
+          }
+          const shaman = state.critters[t.shamanId];
+          if (
+            shaman &&
+            shaman.activity === 'receiving_notion' &&
+            !cave.notionTransfers.some((other) => other.shamanId === shaman.id)
+          ) {
+            shaman.activity = 'idle';
+          }
+        }
+      }
+    }
+
     slot.component = null;
     slot.workProgress = 0;
     slot.craftingItemId = null;
@@ -573,7 +601,7 @@ export function assignCritterToTarget(
   mode: 'idle' | 'chamber',
   chamberId: string | null = null,
   slotIndex: number | null = null,
-  options?: { pinned?: boolean }
+  options?: { pinned?: boolean; forNotionTransfer?: boolean }
 ): { ok: true } | { ok: false; error: string } {
   const critter = state.critters[critterId];
   if (!critter || critter.needs.health <= 0) {
@@ -611,6 +639,19 @@ export function assignCritterToTarget(
   }
   critter.haulTask = null;
 
+  if (!options?.forNotionTransfer) {
+    const cave = state.caves[critter.caveId];
+    if (cave && Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
+      const matchingSubmitter = cave.notionTransfers.filter((t) => t.submitterId === critter.id);
+      if (matchingSubmitter.length > 0) {
+        cave.notionTransfers = cave.notionTransfers.filter((t) => t.submitterId !== critter.id);
+        if (critter.activity === 'conveying_notion') {
+          critter.activity = 'idle';
+        }
+      }
+    }
+  }
+
   if (mode === 'idle' || !chamberId) {
     critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
     return { ok: true };
@@ -623,7 +664,7 @@ export function assignCritterToTarget(
   if (slotIndex !== null) {
     const slot = chamber.slots[slotIndex];
     if (!slot) return { ok: false, error: 'Invalid slot.' };
-    if (slot.component && !slot.buildingComponent) {
+    if (slot.component && !slot.buildingComponent && !options?.forNotionTransfer) {
       const def = COMPONENT_CATALOG[slot.component];
       if (slot.component === 'shaman_workshop' && critter.role !== 'shaman') {
         const livingShamans = Object.values(state.critters).filter(
@@ -876,6 +917,409 @@ export function installConnectionEnhancement(
   stepCaveEnvironment(cave);
   syncCaveStockpiles(cave, state.critters);
   addLog(state, 'good', `Installed ${def.name} in tunnel!`);
+  return { ok: true };
+}
+
+function getTunnelNodeName(cave: Cave, nodeId: string): string {
+  if (nodeId === 'SURFACE') return 'Cave Mouth';
+  return cave.chambers[nodeId]?.name ?? nodeId;
+}
+
+export function canCollapseTunnel(
+  cave: Cave,
+  connectionId: string
+): { valid: true } | { valid: false; reason: string } {
+  const conn = cave.connections[connectionId];
+  if (!conn) {
+    return { valid: false, reason: 'Tunnel connection not found.' };
+  }
+
+  const before = getReachableChambers(cave);
+  const after = getReachableChambers(cave, connectionId);
+  const cutOffIds = [...before].filter((id) => !after.has(id));
+
+  if (cutOffIds.length > 0) {
+    const names = cutOffIds.map((id) => cave.chambers[id]?.name ?? id);
+    if (cutOffIds.length === 1 && !cave.chambers[cutOffIds[0]]?.excavated) {
+      return {
+        valid: false,
+        reason: `Cannot collapse — ${names[0]} would be cut off from the Cave Mouth. Collapse the chamber instead.`
+      };
+    }
+    return {
+      valid: false,
+      reason: `Cannot collapse — ${names.join(', ')} would be cut off from the Cave Mouth.`
+    };
+  }
+
+  return { valid: true };
+}
+
+export function collapseTunnel(
+  state: GameState,
+  connectionId: string
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+
+  const check = canCollapseTunnel(cave, connectionId);
+  if (!check.valid) return { ok: false, error: check.reason };
+
+  const conn = cave.connections[connectionId];
+  const { fromId, toId, enhancements } = conn;
+  const fromName = getTunnelNodeName(cave, fromId);
+  const toName = getTunnelNodeName(cave, toId);
+  const lostEnhancements = enhancements.map((id) => ENHANCEMENT_CATALOG[id]?.name ?? id);
+
+  delete cave.connections[connectionId];
+
+  // Safely snap any critter currently crossing this tunnel back to their origin node
+  // and clear cached path queues so travelers re-route along remaining tunnels.
+  for (const critter of Object.values(state.critters)) {
+    if (critter.caveId !== cave.id) continue;
+    const loc = critter.location;
+    const onDeletedEdge =
+      (loc.chamberId === fromId && loc.movingToChamberId === toId) ||
+      (loc.chamberId === toId && loc.movingToChamberId === fromId);
+    if (onDeletedEdge) {
+      loc.movingToChamberId = null;
+      loc.pathQueue = [];
+      loc.travelProgress = 0;
+    } else if (loc.pathQueue.length > 0) {
+      loc.pathQueue = [];
+    }
+  }
+
+  if (state.selectedEntity?.type === 'connection' && state.selectedEntity.id === connectionId) {
+    state.selectedEntity = null;
+  }
+
+  stepCaveEnvironment(cave);
+  syncCaveStockpiles(cave, state.critters);
+
+  const enhSuffix =
+    lostEnhancements.length > 0 ? ` (lost: ${lostEnhancements.join(', ')})` : '';
+  addLog(state, 'info', `Collapsed tunnel between ${fromName} and ${toName}${enhSuffix}.`);
+  return { ok: true };
+}
+
+export interface ChamberCollapseStatus {
+  canCollapse: boolean;
+  needsLooseItemConfirm: boolean;
+  blocker: string | null;
+  looseItemCount: number;
+  looseEggCount: number;
+  looseItemsSummary: string;
+}
+
+function getCarriedEggIds(state: GameState, caveId: string): Set<string> {
+  const carried = new Set<string>();
+  for (const c of Object.values(state.critters)) {
+    if (c.caveId === caveId && c.needs.health > 0 && c.carryingEggId) {
+      carried.add(c.carryingEggId);
+    }
+  }
+  return carried;
+}
+
+function formatLooseChamberContents(chamber: Chamber, looseEggCount: number): string {
+  const parts: string[] = [];
+  if (sumInventoryCount(chamber.floorPile) > 0) {
+    parts.push(formatInventorySummary(chamber.floorPile, 6));
+  }
+  if (looseEggCount > 0) {
+    parts.push(`${looseEggCount} Clutch Egg${looseEggCount === 1 ? '' : 's'}`);
+  }
+  return parts.join(', ');
+}
+
+export function getChamberCollapseStatus(
+  state: GameState,
+  chamberId: string
+): ChamberCollapseStatus {
+  const emptyStatus = (blocker: string): ChamberCollapseStatus => ({
+    canCollapse: false,
+    needsLooseItemConfirm: false,
+    blocker,
+    looseItemCount: 0,
+    looseEggCount: 0,
+    looseItemsSummary: ''
+  });
+
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return emptyStatus('No active cave.');
+
+  const chamber = cave.chambers[chamberId];
+  if (!chamber) return emptyStatus('Chamber not found.');
+
+  if (Object.keys(cave.chambers).length <= 1) {
+    return emptyStatus('Cannot collapse the last remaining chamber in the cave.');
+  }
+
+  const excavatedCount = Object.values(cave.chambers).filter((c) => c.excavated).length;
+  if (chamber.excavated && excavatedCount <= 1) {
+    return emptyStatus('Cannot collapse the last excavated chamber in the cave.');
+  }
+
+  const builtComponents = chamber.slots
+    .filter((s) => s.component !== null)
+    .map((s) => COMPONENT_CATALOG[s.component!]?.name ?? s.component!);
+  if (builtComponents.length > 0) {
+    return emptyStatus(
+      `Dismantle all components (${builtComponents.join(', ')}) before collapsing.`
+    );
+  }
+
+  const queuedBuilds = chamber.slots
+    .filter((s) => s.buildingComponent !== null)
+    .map((s) => COMPONENT_CATALOG[s.buildingComponent!]?.name ?? s.buildingComponent!);
+  if (queuedBuilds.length > 0) {
+    return emptyStatus(`Cancel construction (${queuedBuilds.join(', ')}) before collapsing.`);
+  }
+
+  const before = getReachableChambers(cave);
+  const after = getReachableChambers(cave, undefined, chamberId);
+  const cutOffIds = [...before].filter((id) => id !== chamberId && !after.has(id));
+  if (cutOffIds.length > 0) {
+    const names = cutOffIds.map((id) => cave.chambers[id]?.name ?? id);
+    return emptyStatus(
+      `Cannot collapse — ${names.join(', ')} would be cut off from the Cave Mouth. Connect another tunnel or collapse those chambers first.`
+    );
+  }
+
+  const carriedEggIds = getCarriedEggIds(state, cave.id);
+  const looseItemCount = sumInventoryCount(chamber.floorPile);
+  const looseEggCount = Object.values(state.eggs).filter(
+    (e) => e.caveId === cave.id && e.chamberId === chamberId && !carriedEggIds.has(e.id)
+  ).length;
+  const looseItemsSummary = formatLooseChamberContents(chamber, looseEggCount);
+
+  return {
+    canCollapse: true,
+    needsLooseItemConfirm: looseItemCount > 0 || looseEggCount > 0,
+    blocker: null,
+    looseItemCount,
+    looseEggCount,
+    looseItemsSummary
+  };
+}
+
+export function collapseChamber(
+  state: GameState,
+  chamberId: string,
+  options?: { forceDestroyLooseItems?: boolean }
+):
+  | { ok: true }
+  | { ok: false; error: string; requiresConfirmation?: boolean } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+
+  const status = getChamberCollapseStatus(state, chamberId);
+  if (!status.canCollapse) {
+    return { ok: false, error: status.blocker ?? 'Cannot collapse this chamber.' };
+  }
+
+  if (status.needsLooseItemConfirm && !options?.forceDestroyLooseItems) {
+    return {
+      ok: false,
+      error: `Remove loose items (${status.looseItemsSummary}) before collapsing, or confirm to bury and lose them.`,
+      requiresConfirmation: true
+    };
+  }
+
+  const chamber = cave.chambers[chamberId];
+  const chamberName = chamber.name;
+  const wasExcavated = chamber.excavated;
+
+  // Find incident connections and prefer an adjacent surviving excavated chamber as fallback
+  const removedConnIds: string[] = [];
+  const lostEnhancements: string[] = [];
+  let fallbackChamberId: string | null = null;
+
+  for (const conn of Object.values(cave.connections)) {
+    if (conn.fromId !== chamberId && conn.toId !== chamberId) continue;
+    removedConnIds.push(conn.id);
+    for (const enhId of conn.enhancements) {
+      lostEnhancements.push(ENHANCEMENT_CATALOG[enhId]?.name ?? enhId);
+    }
+    const otherId = conn.fromId === chamberId ? conn.toId : conn.fromId;
+    if (
+      !fallbackChamberId &&
+      otherId !== 'SURFACE' &&
+      otherId !== chamberId &&
+      cave.chambers[otherId]?.excavated
+    ) {
+      fallbackChamberId = otherId;
+    }
+  }
+
+  if (!fallbackChamberId) {
+    fallbackChamberId =
+      Object.values(cave.chambers).find((c) => c.id !== chamberId && c.excavated)?.id ?? null;
+  }
+  if (!fallbackChamberId) {
+    return { ok: false, error: 'No surviving excavated chamber available.' };
+  }
+
+  for (const connId of removedConnIds) {
+    delete cave.connections[connId];
+  }
+
+  // Handle eggs: delete loose eggs left in the collapsed chamber, clear dangling targets,
+  // and update any in-transit carried egg whose previous chamberId was this chamber.
+  const carriedEggIds = getCarriedEggIds(state, cave.id);
+  for (const egg of Object.values(state.eggs)) {
+    if (egg.caveId !== cave.id) continue;
+    if (egg.targetNestChamberId === chamberId) {
+      egg.targetNestChamberId = null;
+      egg.targetNestSlotIndex = null;
+    }
+    if (egg.chamberId === chamberId) {
+      if (carriedEggIds.has(egg.id)) {
+        egg.chamberId = fallbackChamberId;
+        egg.nestedSlotIndex = null;
+      } else {
+        delete state.eggs[egg.id];
+      }
+    }
+  }
+
+  // Clean up any stale notion transfers referencing this chamber
+  if (Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
+    const cancelled = cave.notionTransfers.filter((t) => t.workshopChamberId === chamberId);
+    if (cancelled.length > 0) {
+      cave.notionTransfers = cave.notionTransfers.filter(
+        (t) => t.workshopChamberId !== chamberId
+      );
+      for (const t of cancelled) {
+        const submitter = state.critters[t.submitterId];
+        if (submitter && submitter.activity === 'conveying_notion') {
+          submitter.activity = 'idle';
+        }
+        const shaman = state.critters[t.shamanId];
+        if (
+          shaman &&
+          shaman.activity === 'receiving_notion' &&
+          !cave.notionTransfers.some((other) => other.shamanId === shaman.id)
+        ) {
+          shaman.activity = 'idle';
+        }
+      }
+    }
+  }
+
+  // Relocate any cave guests staying in this chamber
+  for (const guest of cave.guests) {
+    if (guest.chamberId === chamberId) {
+      guest.chamberId = fallbackChamberId;
+    }
+  }
+
+  // Safely relocate critters and clear references to the collapsed chamber
+  for (const critter of Object.values(state.critters)) {
+    if (critter.caveId !== cave.id) continue;
+    const loc = critter.location;
+
+    if (loc.chamberId === chamberId) {
+      if (
+        loc.movingToChamberId &&
+        loc.movingToChamberId !== chamberId &&
+        (loc.movingToChamberId === 'SURFACE' || Boolean(cave.chambers[loc.movingToChamberId]))
+      ) {
+        loc.chamberId = loc.movingToChamberId;
+      } else {
+        loc.chamberId = fallbackChamberId;
+      }
+      loc.movingToChamberId = null;
+      loc.pathQueue = [];
+      loc.travelProgress = 0;
+    } else if (loc.movingToChamberId === chamberId) {
+      loc.movingToChamberId = null;
+      loc.pathQueue = [];
+      loc.travelProgress = 0;
+    } else if (loc.pathQueue.length > 0) {
+      loc.pathQueue = [];
+    }
+
+    if (critter.sleepingChamberId === chamberId) {
+      critter.sleepingChamberId = null;
+      critter.sleepingSlotIndex = null;
+      if (critter.activity === 'sleeping_bed') {
+        critter.activity = 'idle';
+      }
+    }
+
+    if (critter.assignment.mode === 'chamber' && critter.assignment.targetId === chamberId) {
+      critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      if (
+        critter.activity === 'digging' ||
+        critter.activity === 'building' ||
+        critter.activity === 'working'
+      ) {
+        critter.activity = 'idle';
+      }
+    }
+
+    const task = critter.haulTask;
+    if (task) {
+      const involvesDest = task.destChamberId === chamberId;
+      const involvesSourceBeforePickup = task.sourceChamberId === chamberId && !task.pickedUp;
+
+      if (involvesDest || involvesSourceBeforePickup) {
+        const dropCh =
+          (loc.chamberId !== chamberId && cave.chambers[loc.chamberId]?.excavated
+            ? cave.chambers[loc.chamberId]
+            : cave.chambers[fallbackChamberId]) ?? null;
+
+        if (dropCh && hasAnyItems(critter.cargo)) {
+          addInventoryInto(dropCh.floorPile, critter.cargo);
+        }
+        critter.cargo = createEmptyInventory();
+
+        if (critter.carryingEggId && state.eggs[critter.carryingEggId] && dropCh) {
+          state.eggs[critter.carryingEggId].chamberId = dropCh.id;
+          state.eggs[critter.carryingEggId].nestedSlotIndex = null;
+        }
+        critter.carryingEggId = null;
+        critter.haulTask = null;
+        if (critter.activity === 'hauling') {
+          critter.activity = 'idle';
+        }
+      } else if (task.sourceChamberId === chamberId && task.pickedUp) {
+        // Critter is already carrying items/egg away from the collapsed chamber; keep delivery intact.
+        task.sourceChamberId = fallbackChamberId;
+      }
+    }
+  }
+
+  delete cave.chambers[chamberId];
+
+  if (
+    (state.selectedEntity?.type === 'chamber' && state.selectedEntity.id === chamberId) ||
+    (state.selectedEntity?.type === 'connection' &&
+      removedConnIds.includes(state.selectedEntity.id))
+  ) {
+    state.selectedEntity = null;
+  }
+
+  stepCaveEnvironment(cave);
+  syncCaveStockpiles(cave, state.critters);
+
+  const details: string[] = [];
+  if (status.needsLooseItemConfirm && status.looseItemsSummary) {
+    details.push(`buried: ${status.looseItemsSummary}`);
+  }
+  if (lostEnhancements.length > 0) {
+    details.push(`lost tunnel gear: ${lostEnhancements.join(', ')}`);
+  }
+  const detailSuffix = details.length > 0 ? ` (${details.join('; ')})` : '';
+
+  if (wasExcavated) {
+    addLog(state, status.needsLooseItemConfirm ? 'warning' : 'info', `Collapsed ${chamberName}${detailSuffix}.`);
+  } else {
+    addLog(state, status.needsLooseItemConfirm ? 'warning' : 'info', `Cancelled excavation of ${chamberName}${detailSuffix}.`);
+  }
+
   return { ok: true };
 }
 
