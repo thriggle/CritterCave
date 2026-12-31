@@ -1,0 +1,1196 @@
+import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../data/components';
+import {
+  FIRE_PIT_TICKS_PER_WOOD,
+  FLOOR_CLUTTER_THRESHOLD,
+  FLOOR_MAX_PENALTY,
+  FLOOR_SPOIL_TICKS,
+  LARGE_CHAMBER_SLOTS,
+  MAX_TUNNEL_LENGTH,
+  SMALL_CHAMBER_SLOTS
+} from '../data/constants';
+import {
+  getItemCategory,
+  getItemDef,
+  getItemSize,
+  ITEM_CATALOG,
+  ItemDefinition
+} from '../data/items';
+import {
+  Cave,
+  Chamber,
+  ComponentType,
+  Critter,
+  CritterEquipment,
+  CritterHaulTask,
+  EnhancementType,
+  GameState,
+  ItemCategory,
+  ItemId
+} from '../types/state';
+import { stepCaveEnvironment } from './environment';
+import { promoteCritterToShaman } from './breeding';
+import { addLog, sparkNotionIfMissing } from './factory';
+import { findOpenEggNestSlotInChamber } from './incubation';
+import {
+  areNodesConnected,
+  canExpandChamberToLarge,
+  distance2D,
+  findShortestPath,
+  Point2D,
+  updatePocketVisibility,
+  validateFreeformDig
+} from './graph';
+import {
+  addInventoryInto,
+  addItemCount,
+  createChamberSlot,
+  createEmptyInventory,
+  findNearestItemSource,
+  findNearestStorageForItem,
+  getItemCount,
+  getSlotMaxFitCount,
+  hasAnyItems,
+  sumInventoryBulk,
+  sumTreasureCount,
+  syncCaveStockpiles
+} from './resources';
+import { nextId } from './rng';
+import {
+  addDomainExperience,
+  getEffectiveCarryBulk,
+  hasEquippedAuthorityRegalia,
+  isMentallyGifted,
+  recordWitnessedEvent
+} from './stats';
+
+const CHAMBER_BASE_NAMES = [
+  'Echo Nook',
+  'Mossy Hollow',
+  'Slate Gallery',
+  'Dripstone Vault',
+  'Whisper Alcove',
+  'Pebble Hall',
+  'Root Warren',
+  'Deep Burrow'
+];
+
+export function getFloorClutterMultiplier(chamber: Chamber): number {
+  const looseBulk = sumInventoryBulk(chamber.floorPile);
+  if (looseBulk <= FLOOR_CLUTTER_THRESHOLD) return 1;
+  const excess = looseBulk - FLOOR_CLUTTER_THRESHOLD;
+  const penalty = Math.min(FLOOR_MAX_PENALTY, excess * 0.02);
+  return 1 - penalty;
+}
+
+export function planFreeformChamberDig(
+  state: GameState,
+  fromChamberId: string,
+  pos: Point2D,
+  size: 'small' | 'large' = 'small'
+): { ok: true; chamberId: string } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+
+  if (size === 'large' && !state.progression.facts.includes('large_chambers')) {
+    return {
+      ok: false,
+      error: 'Large 3-slot chambers require discovering Vaulted Large Chambers first.'
+    };
+  }
+
+  const check = validateFreeformDig(cave, pos, size, fromChamberId);
+  if (!check.valid) return { ok: false, error: check.reason };
+
+  const chamberId = nextId(state, 'chamber');
+  const count = Object.keys(cave.chambers).length;
+  const name = CHAMBER_BASE_NAMES[count % CHAMBER_BASE_NAMES.length];
+  const slotCount = size === 'large' ? LARGE_CHAMBER_SLOTS : SMALL_CHAMBER_SLOTS;
+  const slots = Array.from({ length: slotCount }, (_, idx) => createChamberSlot(idx, null));
+
+  const newChamber: Chamber = {
+    id: chamberId,
+    name,
+    size,
+    pos: { x: Math.round(pos.x), y: Math.round(pos.y) },
+    excavated: false,
+    digProgress: 0,
+    expandingToLarge: false,
+    expandProgress: 0,
+    slots,
+    component: null,
+    workProgress: 0,
+    floorPile: createEmptyInventory(),
+    spoilProgress: 0,
+    env: {
+      heat: 14,
+      light: 8,
+      smoke: 0,
+      materialInfluence: {},
+      elementalTag: 'none'
+    }
+  };
+
+  const connId = nextId(state, 'conn');
+  cave.chambers[chamberId] = newChamber;
+  cave.connections[connId] = {
+    id: connId,
+    fromId: fromChamberId,
+    toId: chamberId,
+    enhancements: []
+  };
+
+  state.selectedEntity = { type: 'chamber', id: chamberId };
+  addLog(state, 'info', `Marked rock wall for excavation: ${name}. Assign a critter to dig!`);
+  return { ok: true, chamberId };
+}
+
+export function planPocketChamberDig(
+  state: GameState,
+  pocketId: string,
+  fromChamberId?: string
+): { ok: true; chamberId: string } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+
+  const pocket = cave.pockets[pocketId];
+  if (!pocket || pocket.visibility === 'excavated' || pocket.visibility === 'hidden') {
+    return { ok: false, error: 'Pocket is not reachable yet.' };
+  }
+
+  let origin: Chamber | null = fromChamberId ? cave.chambers[fromChamberId] ?? null : null;
+  if (!origin || !origin.excavated || distance2D(origin.pos, pocket.pos) > MAX_TUNNEL_LENGTH * 1.1) {
+    let bestDist = Infinity;
+    origin = null;
+    for (const ch of Object.values(cave.chambers)) {
+      if (!ch.excavated) continue;
+      const d = distance2D(ch.pos, pocket.pos);
+      if (d <= MAX_TUNNEL_LENGTH * 1.1 && d < bestDist) {
+        bestDist = d;
+        origin = ch;
+      }
+    }
+  }
+
+  if (!origin) {
+    return {
+      ok: false,
+      error: 'Too far from any excavated chamber—dig an intermediate tunnel closer first.'
+    };
+  }
+
+  pocket.visibility = 'excavated';
+  const chamberId = nextId(state, 'chamber');
+  const newChamber: Chamber = {
+    id: chamberId,
+    name: pocket.name,
+    size: 'small',
+    pos: { ...pocket.pos },
+    excavated: false,
+    digProgress: 0,
+    expandingToLarge: false,
+    expandProgress: 0,
+    slots: [createChamberSlot(0, null)],
+    component: null,
+    workProgress: 0,
+    floorPile: createEmptyInventory(),
+    spoilProgress: 0,
+    env: {
+      heat: pocket.elementalTag === 'fire' ? 35 : 14,
+      light: pocket.elementalTag === 'arcane' ? 22 : 10,
+      smoke: 0,
+      materialInfluence: {},
+      elementalTag: pocket.elementalTag
+    }
+  };
+
+  const connId = nextId(state, 'conn');
+  cave.chambers[chamberId] = newChamber;
+  cave.connections[connId] = {
+    id: connId,
+    fromId: origin.id,
+    toId: chamberId,
+    enhancements: []
+  };
+
+  state.selectedEntity = { type: 'chamber', id: chamberId };
+  addLog(
+    state,
+    'discovery',
+    `Began tunneling toward ${pocket.name} (${pocket.elementalTag.toUpperCase()} vein)!`
+  );
+  return { ok: true, chamberId };
+}
+
+export function connectExistingChambers(
+  state: GameState,
+  chamberAId: string,
+  chamberBId: string
+): { ok: true; connectionId: string } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (chamberAId === chamberBId) return { ok: false, error: 'Cannot connect a chamber to itself.' };
+
+  const a = cave.chambers[chamberAId];
+  const b = cave.chambers[chamberBId];
+  if (!a || !b) return { ok: false, error: 'Invalid chambers.' };
+  if (areNodesConnected(cave, chamberAId, chamberBId)) {
+    return { ok: false, error: 'These chambers are already connected.' };
+  }
+  if (distance2D(a.pos, b.pos) > MAX_TUNNEL_LENGTH * 1.15) {
+    return { ok: false, error: 'Chambers are too far apart for a direct cross-tunnel.' };
+  }
+
+  const connId = nextId(state, 'conn');
+  cave.connections[connId] = {
+    id: connId,
+    fromId: chamberAId,
+    toId: chamberBId,
+    enhancements: []
+  };
+  addLog(state, 'info', `Carved connecting cross-tunnel between ${a.name} and ${b.name}.`);
+  return { ok: true, connectionId: connId };
+}
+
+export function startExpandChamberToLarge(
+  state: GameState,
+  chamberId: string
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  if (!state.progression.facts.includes('large_chambers')) {
+    return { ok: false, error: 'Requires Vaulted Large Chambers Fact.' };
+  }
+
+  const check = canExpandChamberToLarge(cave, chamberId);
+  if (!check.valid) return { ok: false, error: check.reason };
+
+  const ch = cave.chambers[chamberId];
+  ch.expandingToLarge = true;
+  ch.expandProgress = 0;
+  addLog(state, 'info', `Marked ${ch.name} for expansion into a 3-slot Large Chamber.`);
+  return { ok: true };
+}
+
+export function queueSlotComponentBuild(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number,
+  componentType: ComponentType
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  const chamber = cave.chambers[chamberId];
+  if (!chamber || !chamber.excavated) {
+    return { ok: false, error: 'Chamber must finish excavation before building.' };
+  }
+
+  const slot = chamber.slots[slotIndex];
+  if (!slot) return { ok: false, error: 'Invalid chamber slot.' };
+  if (slot.component || slot.buildingComponent) {
+    return { ok: false, error: 'Slot is already occupied or under construction.' };
+  }
+
+  const def = COMPONENT_CATALOG[componentType];
+  if (!def.buildableByPlayer) {
+    return { ok: false, error: `${def.name} cannot be constructed directly.` };
+  }
+  if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
+    return { ok: false, error: `Requires discovering ${def.name} first.` };
+  }
+
+  for (const [itemId, reqAmt] of Object.entries(def.cost)) {
+    if (reqAmt <= 0) continue;
+    const have = getItemCount(cave.stockpiles, itemId);
+    if (have < reqAmt) {
+      return {
+        ok: false,
+        error: `Need ${reqAmt} ${getItemDef(itemId)?.name ?? itemId} (cave has ${have}).`
+      };
+    }
+  }
+
+  slot.buildingComponent = componentType;
+  slot.buildProgress = 0;
+  slot.deliveredMaterials = createEmptyInventory();
+  addLog(
+    state,
+    'info',
+    `Planned ${def.name} in ${chamber.name} (Slot ${slotIndex + 1}). Assign a builder to haul materials & construct!`
+  );
+  return { ok: true };
+}
+
+export function cancelOrDismantleSlot(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  const chamber = cave.chambers[chamberId];
+  const slot = chamber?.slots[slotIndex];
+  if (!chamber || !slot) return { ok: false, error: 'Invalid slot.' };
+
+  if (slot.buildingComponent) {
+    addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
+    slot.buildingComponent = null;
+    slot.buildProgress = 0;
+    slot.deliveredMaterials = createEmptyInventory();
+    syncCaveStockpiles(cave, state.critters);
+    return { ok: true };
+  }
+
+  if (slot.component) {
+    const oldName = COMPONENT_CATALOG[slot.component].name;
+    addInventoryInto(chamber.floorPile, slot.stored);
+    addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
+
+    for (const c of Object.values(state.critters)) {
+      if (
+        c.assignment.mode === 'chamber' &&
+        c.assignment.targetId === chamberId &&
+        c.assignment.slotIndex === slotIndex
+      ) {
+        c.assignment = { mode: 'idle', targetId: null, slotIndex: null };
+      }
+    }
+
+    slot.component = null;
+    slot.workProgress = 0;
+    slot.craftingItemId = null;
+    slot.craftQueueCount = 0;
+    slot.craftProgress = 0;
+    slot.deliveredMaterials = createEmptyInventory();
+    slot.lit = false;
+    slot.fuelBuffer = 0;
+    slot.stored = createEmptyInventory();
+    slot.allowedCategories = null;
+    syncCaveStockpiles(cave, state.critters);
+    addLog(state, 'info', `Dismantled ${oldName} in ${chamber.name}.`);
+    return { ok: true };
+  }
+
+  return { ok: false, error: 'Slot is empty.' };
+}
+
+export function toggleSlotAllowedCategory(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number,
+  category: ItemCategory
+): boolean {
+  const cave = state.caves[state.activeCaveId];
+  const slot = cave?.chambers[chamberId]?.slots[slotIndex];
+  if (!slot || !slot.component) return false;
+  const def = COMPONENT_CATALOG[slot.component];
+  if (!def || def.storageCapacity <= 0 || !def.acceptedTags.includes(category)) return false;
+
+  const current = slot.allowedCategories ? [...slot.allowedCategories] : [...def.acceptedTags];
+  if (current.includes(category)) {
+    slot.allowedCategories = current.filter((c) => c !== category);
+  } else {
+    slot.allowedCategories = [...current, category];
+  }
+  return true;
+}
+
+export function toggleFirePitLit(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number
+): boolean {
+  const cave = state.caves[state.activeCaveId];
+  const slot = cave?.chambers[chamberId]?.slots[slotIndex];
+  if (!slot || slot.component !== 'fire_pit') return false;
+  slot.lit = !slot.lit;
+  const fireTender = Object.values(state.critters).find(
+    (c) => c.caveId === cave.id && c.needs.health > 0 && c.role !== 'hatchling'
+  );
+  if (fireTender) {
+    addDomainExperience(fireTender, 'fire', 0.8);
+  }
+  addLog(
+    state,
+    'info',
+    `${slot.lit ? 'Lit' : 'Doused'} the Fire Pit in ${cave.chambers[chamberId].name}.`
+  );
+  return true;
+}
+
+function depositItemToCaveStorageOrFloor(
+  cave: Cave,
+  chamberId: string,
+  itemId: ItemId,
+  amount = 1
+): void {
+  const dest = findNearestStorageForItem(cave, chamberId, itemId);
+  if (dest) {
+    const slot = cave.chambers[dest.chamberId]?.slots[dest.slotIndex];
+    if (slot) {
+      addItemCount(slot.stored, itemId, amount);
+      return;
+    }
+  }
+  const ch = cave.chambers[chamberId] ?? Object.values(cave.chambers).find((c) => c.excavated);
+  if (ch) {
+    addItemCount(ch.floorPile, itemId, amount);
+  }
+}
+
+export function equipItemOnCritter(
+  state: GameState,
+  critterId: string,
+  itemId: ItemId,
+  preferredHand?: 'mainHand' | 'offHand'
+): { ok: true } | { ok: false; error: string } {
+  const critter = state.critters[critterId];
+  if (!critter || critter.needs.health <= 0) {
+    return { ok: false, error: 'Critter unavailable.' };
+  }
+  if (critter.role === 'hatchling') {
+    return { ok: false, error: 'Hatchlings cannot equip gear yet.' };
+  }
+  const def = getItemDef(itemId);
+  if (!def || def.category !== 'equipment' || !def.equipSlot) {
+    return { ok: false, error: 'Item is not equippable gear.' };
+  }
+
+  const cave = state.caves[critter.caveId];
+  if (!cave) return { ok: false, error: 'Cave not found.' };
+
+  const src = findNearestItemSource(cave, critter.location.chamberId, itemId);
+  if (!src) {
+    return { ok: false, error: `No ${def.name} available in cave storage.` };
+  }
+
+  const srcChamber = cave.chambers[src.chamberId];
+  const srcBundle =
+    src.slotIndex !== null ? srcChamber.slots[src.slotIndex]?.stored : srcChamber.floorPile;
+  if (!srcBundle || getItemCount(srcBundle, itemId) <= 0) {
+    return { ok: false, error: `No ${def.name} available in cave storage.` };
+  }
+
+  // Pull 1 unit from storage
+  addItemCount(srcBundle, itemId, -1);
+
+  const dropChamberId =
+    critter.location.chamberId === 'SURFACE' ? src.chamberId : critter.location.chamberId;
+
+  if (def.equipSlot === 'head') {
+    if (critter.equipment.head) {
+      depositItemToCaveStorageOrFloor(cave, dropChamberId, critter.equipment.head, 1);
+    }
+    critter.equipment.head = itemId;
+  } else if (def.equipSlot === 'body') {
+    if (critter.equipment.body) {
+      depositItemToCaveStorageOrFloor(cave, dropChamberId, critter.equipment.body, 1);
+    }
+    critter.equipment.body = itemId;
+  } else {
+    // Hand equipment: enforce 1H vs 2H rules
+    const handsNeeded = def.handsRequired ?? 1;
+    if (handsNeeded === 2) {
+      if (critter.equipment.mainHand) {
+        depositItemToCaveStorageOrFloor(cave, dropChamberId, critter.equipment.mainHand, 1);
+      }
+      if (critter.equipment.offHand) {
+        depositItemToCaveStorageOrFloor(cave, dropChamberId, critter.equipment.offHand, 1);
+      }
+      critter.equipment.mainHand = itemId;
+      critter.equipment.offHand = null;
+    } else {
+      // 1-handed item: if mainHand holds a 2H weapon, unequip it first
+      if (
+        critter.equipment.mainHand &&
+        (getItemDef(critter.equipment.mainHand)?.handsRequired ?? 1) === 2
+      ) {
+        depositItemToCaveStorageOrFloor(cave, dropChamberId, critter.equipment.mainHand, 1);
+        critter.equipment.mainHand = null;
+      }
+
+      const targetHand: 'mainHand' | 'offHand' =
+        preferredHand ?? (critter.equipment.mainHand === null ? 'mainHand' : 'offHand');
+
+      if (critter.equipment[targetHand]) {
+        depositItemToCaveStorageOrFloor(cave, dropChamberId, critter.equipment[targetHand]!, 1);
+      }
+      critter.equipment[targetHand] = itemId;
+    }
+  }
+
+  syncCaveStockpiles(cave, state.critters);
+  addLog(state, 'info', `${critter.name} equipped ${def.name}.`);
+
+  // Completed Workshop Apprentice wearing Recognizable Authority regalia immediately graduates!
+  if (
+    critter.role === 'worker' &&
+    critter.apprenticeshipProgress >= 100 &&
+    hasEquippedAuthorityRegalia(critter)
+  ) {
+    promoteCritterToShaman(state, critter, 'apprenticeship');
+  }
+
+  return { ok: true };
+}
+
+export function unequipSlotOnCritter(
+  state: GameState,
+  critterId: string,
+  slotKey: keyof CritterEquipment
+): { ok: true } | { ok: false; error: string } {
+  const critter = state.critters[critterId];
+  if (!critter || critter.needs.health <= 0) {
+    return { ok: false, error: 'Critter unavailable.' };
+  }
+  const existing = critter.equipment[slotKey];
+  if (!existing) {
+    return { ok: false, error: 'Equipment slot is already empty.' };
+  }
+  const cave = state.caves[critter.caveId];
+  if (!cave) return { ok: false, error: 'Cave not found.' };
+
+  critter.equipment[slotKey] = null;
+  const chId =
+    critter.location.chamberId === 'SURFACE'
+      ? Object.keys(cave.chambers)[0]
+      : critter.location.chamberId;
+  depositItemToCaveStorageOrFloor(cave, chId, existing, 1);
+  syncCaveStockpiles(cave, state.critters);
+  addLog(state, 'info', `${critter.name} stowed ${getItemDef(existing)?.name ?? existing}.`);
+  return { ok: true };
+}
+
+export function assignCritterToTarget(
+  state: GameState,
+  critterId: string,
+  mode: 'idle' | 'chamber',
+  chamberId: string | null = null,
+  slotIndex: number | null = null,
+  options?: { pinned?: boolean }
+): { ok: true } | { ok: false; error: string } {
+  const critter = state.critters[critterId];
+  if (!critter || critter.needs.health <= 0) {
+    return { ok: false, error: 'Critter unavailable.' };
+  }
+  if (critter.role === 'hatchling') {
+    return { ok: false, error: 'Hatchlings are too young for labor.' };
+  }
+  if (critter.assignment.mode === 'mission') {
+    return { ok: false, error: `${critter.name} is currently out on an expedition.` };
+  }
+
+  // Drop active carried cargo or carried floor egg cleanly onto current chamber floor if reassigned
+  if (hasAnyItems(critter.cargo)) {
+    const cave = state.caves[critter.caveId];
+    const ch =
+      cave?.chambers[critter.location.chamberId] ??
+      Object.values(cave?.chambers ?? {}).find((c) => c.excavated);
+    if (ch) {
+      addInventoryInto(ch.floorPile, critter.cargo);
+    }
+    critter.cargo = createEmptyInventory();
+  }
+  if (critter.carryingEggId) {
+    const carriedEgg = state.eggs[critter.carryingEggId];
+    const cave = state.caves[critter.caveId];
+    const dropCh =
+      cave?.chambers[critter.location.chamberId] ??
+      Object.values(cave?.chambers ?? {}).find((c) => c.excavated);
+    if (carriedEgg && dropCh) {
+      carriedEgg.chamberId = dropCh.id;
+      carriedEgg.nestedSlotIndex = null;
+    }
+    critter.carryingEggId = null;
+  }
+  critter.haulTask = null;
+
+  if (mode === 'idle' || !chamberId) {
+    critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+    return { ok: true };
+  }
+
+  const cave = state.caves[critter.caveId];
+  const chamber = cave?.chambers[chamberId];
+  if (!chamber) return { ok: false, error: 'Chamber not found.' };
+
+  if (slotIndex !== null) {
+    const slot = chamber.slots[slotIndex];
+    if (!slot) return { ok: false, error: 'Invalid slot.' };
+    if (slot.component && !slot.buildingComponent) {
+      const def = COMPONENT_CATALOG[slot.component];
+      if (slot.component === 'shaman_workshop' && critter.role !== 'shaman') {
+        const livingShamans = Object.values(state.critters).filter(
+          (c) => c.caveId === cave.id && c.needs.health > 0 && c.role === 'shaman'
+        );
+        const zeroShamanEmergency = livingShamans.length === 0;
+        const hasRegaliaFact = state.progression.facts.includes('shaman_regalia');
+        const gifted = isMentallyGifted(critter).gifted;
+
+        if (!zeroShamanEmergency) {
+          if (!hasRegaliaFact) {
+            return {
+              ok: false,
+              error:
+                'Only a Shaman can staff the Workshop until Symbols of Tribal Authority is discovered.'
+            };
+          }
+          if (!gifted) {
+            return {
+              ok: false,
+              error: `${critter.name} is not Mentally Gifted (needs mental trait sum ≥ 26, savant trait ≥ 9, or Arcane ≥ 30 with sum ≥ 22).`
+            };
+          }
+          const existingApprentice = Object.values(state.critters).some(
+            (c) =>
+              c.id !== critter.id &&
+              c.needs.health > 0 &&
+              c.role === 'worker' &&
+              c.assignment.mode === 'chamber' &&
+              c.assignment.targetId === chamberId &&
+              c.assignment.slotIndex === slotIndex
+          );
+          if (existingApprentice) {
+            return {
+              ok: false,
+              error: 'This Workshop already has an assigned Gifted Apprentice.'
+            };
+          }
+        }
+      }
+      if (def.maxWorkers > 0) {
+        const currentStaff = Object.values(state.critters).filter(
+          (c) =>
+            c.id !== critter.id &&
+            c.needs.health > 0 &&
+            c.assignment.mode === 'chamber' &&
+            c.assignment.targetId === chamberId &&
+            c.assignment.slotIndex === slotIndex
+        ).length;
+        if (currentStaff >= def.maxWorkers) {
+          return {
+            ok: false,
+            error: `${def.name} already has maximum workers (${def.maxWorkers}).`
+          };
+        }
+      }
+    }
+  }
+
+  critter.assignment = {
+    mode: 'chamber',
+    targetId: chamberId,
+    slotIndex,
+    pinned: options?.pinned ?? true
+  };
+  syncCaveStockpiles(cave, state.critters);
+  return { ok: true };
+}
+
+export function getCraftableItemsForComponent(
+  componentType: ComponentType
+): ItemDefinition[] {
+  return Object.values(ITEM_CATALOG).filter(
+    (def) =>
+      def.category === 'equipment' &&
+      def.craftCost &&
+      Object.keys(def.craftCost).length > 0 &&
+      (def.craftedAt ?? []).includes(componentType)
+  );
+}
+
+export function queueSlotEquipmentCraft(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number,
+  itemId: ItemId,
+  count = 1
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  const chamber = cave.chambers[chamberId];
+  const slot = chamber?.slots[slotIndex];
+  if (!chamber || !chamber.excavated || !slot || !slot.component || slot.buildingComponent) {
+    return { ok: false, error: 'Built crafting station required.' };
+  }
+
+  const def = getItemDef(itemId);
+  if (
+    !def ||
+    def.category !== 'equipment' ||
+    !def.craftCost ||
+    !(def.craftedAt ?? []).includes(slot.component)
+  ) {
+    return { ok: false, error: `${def?.name ?? itemId} cannot be crafted here.` };
+  }
+
+  if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
+    return { ok: false, error: `Requires discovering ${def.requiredFact} first.` };
+  }
+
+  const sameRecipe = slot.craftingItemId === itemId;
+  for (const [matId, reqAmt] of Object.entries(def.craftCost)) {
+    if (reqAmt <= 0) continue;
+    const alreadyDelivered = sameRecipe ? getItemCount(slot.deliveredMaterials, matId) : 0;
+    const have = getItemCount(cave.stockpiles, matId) + alreadyDelivered;
+    if (have < reqAmt) {
+      return {
+        ok: false,
+        error: `Need ${reqAmt} ${getItemDef(matId)?.name ?? matId} (cave has ${have}).`
+      };
+    }
+  }
+
+  if (slot.craftingItemId && slot.craftingItemId !== itemId) {
+    addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
+    slot.deliveredMaterials = createEmptyInventory();
+    slot.craftProgress = 0;
+    slot.craftQueueCount = 0;
+  }
+
+  slot.craftingItemId = itemId;
+  slot.craftQueueCount = (slot.craftQueueCount ?? 0) + Math.max(1, Math.floor(count));
+  slot.craftProgress = slot.craftProgress ?? 0;
+  syncCaveStockpiles(cave, state.critters);
+
+  addLog(
+    state,
+    'info',
+    `Queued crafting ${def.name} (×${slot.craftQueueCount}) at ${COMPONENT_CATALOG[slot.component].name} in ${chamber.name}.`
+  );
+  return { ok: true };
+}
+
+export function cancelSlotEquipmentCraft(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  const chamber = cave.chambers[chamberId];
+  const slot = chamber?.slots[slotIndex];
+  if (!chamber || !slot || !slot.craftingItemId) {
+    return { ok: false, error: 'No active crafting order on this slot.' };
+  }
+
+  const oldName = getItemDef(slot.craftingItemId)?.name ?? slot.craftingItemId;
+  addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
+  slot.deliveredMaterials = createEmptyInventory();
+  slot.craftingItemId = null;
+  slot.craftQueueCount = 0;
+  slot.craftProgress = 0;
+  slot.workProgress = 0;
+  syncCaveStockpiles(cave, state.critters);
+
+  addLog(state, 'info', `Cancelled crafting ${oldName} in ${chamber.name}.`);
+  return { ok: true };
+}
+
+export function installConnectionEnhancement(
+  state: GameState,
+  connectionId: string,
+  enhancement: EnhancementType
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  const conn = cave.connections[connectionId];
+  if (!conn) return { ok: false, error: 'Tunnel connection not found.' };
+
+  if (conn.enhancements.includes(enhancement)) {
+    return { ok: false, error: 'This tunnel enhancement is already installed.' };
+  }
+
+  const isSurfaceConn = conn.fromId === 'SURFACE' || conn.toId === 'SURFACE';
+  if (enhancement === 'disguised_entrance' && !isSurfaceConn) {
+    return {
+      ok: false,
+      error: 'Brushwood Disguises can only be installed on surface entrance tunnels.'
+    };
+  }
+
+  const chFrom = conn.fromId === 'SURFACE' ? null : cave.chambers[conn.fromId];
+  const chTo = conn.toId === 'SURFACE' ? null : cave.chambers[conn.toId];
+  if ((chFrom && !chFrom.excavated) || (chTo && !chTo.excavated)) {
+    return { ok: false, error: 'Connected chambers must finish excavation first.' };
+  }
+
+  const def = ENHANCEMENT_CATALOG[enhancement];
+  if (!def) return { ok: false, error: 'Unknown enhancement.' };
+  if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
+    return { ok: false, error: `Requires discovering ${def.name} first.` };
+  }
+
+  for (const [itemId, reqAmt] of Object.entries(def.cost)) {
+    if (reqAmt <= 0) continue;
+    const have = getItemCount(cave.stockpiles, itemId);
+    if (have < reqAmt) {
+      return {
+        ok: false,
+        error: `Need ${reqAmt} ${getItemDef(itemId)?.name ?? itemId} (cave has ${have}).`
+      };
+    }
+  }
+
+  const anchorNode = conn.fromId === 'SURFACE' ? conn.toId : conn.fromId;
+  for (const [itemId, reqAmt] of Object.entries(def.cost)) {
+    let remaining = reqAmt;
+    while (remaining > 0) {
+      const src = findNearestItemSource(cave, anchorNode, itemId);
+      if (!src) break;
+      const srcCh = cave.chambers[src.chamberId];
+      const bundle =
+        src.slotIndex !== null ? srcCh.slots[src.slotIndex]?.stored : srcCh.floorPile;
+      if (!bundle) break;
+      const take = Math.min(remaining, getItemCount(bundle, itemId));
+      if (take <= 0) break;
+      addItemCount(bundle, itemId, -take);
+      remaining -= take;
+    }
+  }
+
+  conn.enhancements.push(enhancement);
+  stepCaveEnvironment(cave);
+  syncCaveStockpiles(cave, state.critters);
+  addLog(state, 'good', `Installed ${def.name} in tunnel!`);
+  return { ok: true };
+}
+
+export function findBuildInputHaulTask(
+  cave: Cave,
+  fromNodeId: string,
+  chamberId: string,
+  slotIndex: number,
+  carryBulk: number
+): CritterHaulTask | null {
+  const ch = cave.chambers[chamberId];
+  const slot = ch?.slots[slotIndex];
+  if (!ch || !slot || !slot.buildingComponent) return null;
+
+  const def = COMPONENT_CATALOG[slot.buildingComponent];
+  for (const [itemId, reqAmt] of Object.entries(def.cost)) {
+    const missing = reqAmt - getItemCount(slot.deliveredMaterials, itemId);
+    if (missing <= 0) continue;
+
+    const src = findNearestItemSource(cave, fromNodeId, itemId);
+    if (!src) continue;
+
+    const itemSize = getItemSize(itemId);
+    const maxCarryCount = Math.max(1, Math.floor(carryBulk / itemSize));
+    const take = Math.min(missing, src.available, maxCarryCount);
+    if (take <= 0) continue;
+
+    return {
+      kind: 'build_input',
+      sourceChamberId: src.chamberId,
+      sourceSlotIndex: src.slotIndex,
+      destChamberId: chamberId,
+      destSlotIndex: slotIndex,
+      items: { [itemId]: take },
+      pickedUp: false
+    };
+  }
+  return null;
+}
+
+export function findCraftInputHaulTask(
+  cave: Cave,
+  fromNodeId: string,
+  chamberId: string,
+  slotIndex: number,
+  carryBulk: number
+): CritterHaulTask | null {
+  const ch = cave.chambers[chamberId];
+  const slot = ch?.slots[slotIndex];
+  if (
+    !ch ||
+    !slot ||
+    !slot.component ||
+    slot.buildingComponent ||
+    !slot.craftingItemId ||
+    (slot.craftQueueCount ?? 0) <= 0
+  ) {
+    return null;
+  }
+
+  const def = getItemDef(slot.craftingItemId);
+  if (!def?.craftCost) return null;
+
+  for (const [itemId, reqAmt] of Object.entries(def.craftCost)) {
+    const missing = reqAmt - getItemCount(slot.deliveredMaterials, itemId);
+    if (missing <= 0) continue;
+
+    const src = findNearestItemSource(cave, fromNodeId, itemId);
+    if (!src) continue;
+
+    const itemSize = getItemSize(itemId);
+    const maxCarryCount = Math.max(1, Math.floor(carryBulk / itemSize));
+    const take = Math.min(missing, src.available, maxCarryCount);
+    if (take <= 0) continue;
+
+    return {
+      kind: 'craft_input',
+      sourceChamberId: src.chamberId,
+      sourceSlotIndex: src.slotIndex,
+      destChamberId: chamberId,
+      destSlotIndex: slotIndex,
+      items: { [itemId]: take },
+      pickedUp: false
+    };
+  }
+  return null;
+}
+
+export function findIdleSweeperHaulTask(
+  state: GameState,
+  cave: Cave,
+  critter: Critter,
+  allCritters: Record<string, Critter>
+): CritterHaulTask | null {
+  const fromNode = critter.location.chamberId;
+  const carryBulk = getEffectiveCarryBulk(critter);
+
+  const claimedDestSlots = new Set<string>();
+  const claimedEggIds = new Set<string>();
+  for (const other of Object.values(allCritters)) {
+    if (other.carryingEggId) {
+      claimedEggIds.add(other.carryingEggId);
+    }
+    if (other.id === critter.id || !other.haulTask) continue;
+    if (other.haulTask.eggId) {
+      claimedEggIds.add(other.haulTask.eggId);
+    }
+    if (other.haulTask.kind !== 'haul_egg') {
+      claimedDestSlots.add(
+        `${other.haulTask.kind}:${other.haulTask.destChamberId}:${other.haulTask.destSlotIndex}`
+      );
+    }
+  }
+
+  // Priority 1: Refuel lit Fire Pits whose fuelBuffer < 40 (needs 1 wood)
+  for (const ch of Object.values(cave.chambers)) {
+    if (!ch.excavated) continue;
+    for (const slot of ch.slots) {
+      if (slot.component === 'fire_pit' && slot.lit && slot.fuelBuffer < 40) {
+        const key = `refuel_fire:${ch.id}:${slot.index}`;
+        if (claimedDestSlots.has(key)) continue;
+        if (findShortestPath(cave, fromNode, ch.id) === null) continue;
+        const woodSrc = findNearestItemSource(cave, fromNode, 'wood');
+        if (woodSrc) {
+          return {
+            kind: 'refuel_fire',
+            sourceChamberId: woodSrc.chamberId,
+            sourceSlotIndex: woodSrc.slotIndex,
+            destChamberId: ch.id,
+            destSlotIndex: slot.index,
+            items: { wood: 1 },
+            pickedUp: false
+          };
+        }
+      }
+    }
+  }
+
+  // Priority 1b: Physically haul un-nested floor eggs into open Egg Nests!
+  const looseEggs = Object.values(state.eggs).filter(
+    (e) =>
+      e.caveId === cave.id &&
+      e.nestedSlotIndex === null &&
+      !claimedEggIds.has(e.id) &&
+      cave.chambers[e.chamberId]?.excavated
+  );
+  for (const egg of looseEggs) {
+    if (findShortestPath(cave, fromNode, egg.chamberId) === null) continue;
+
+    // 1) Explicit player-queued target Egg Nest
+    if (egg.targetNestChamberId) {
+      const targetCh = cave.chambers[egg.targetNestChamberId];
+      if (targetCh && targetCh.excavated && findShortestPath(cave, egg.chamberId, targetCh.id) !== null) {
+        const openSlot =
+          egg.targetNestSlotIndex !== null && egg.targetNestSlotIndex !== undefined
+            ? egg.targetNestSlotIndex
+            : findOpenEggNestSlotInChamber(state, cave.id, targetCh, egg.id, false);
+        if (openSlot !== null) {
+          return {
+            kind: 'haul_egg',
+            sourceChamberId: egg.chamberId,
+            sourceSlotIndex: null,
+            destChamberId: targetCh.id,
+            destSlotIndex: openSlot,
+            items: {},
+            eggId: egg.id,
+            pickedUp: false
+          };
+        }
+      }
+    }
+
+    // 2) Nearest built Egg Nest with "Auto-Gather Floor Eggs" enabled
+    let bestNest: { chamberId: string; slotIndex: number; dist: number } | null = null;
+    for (const ch of Object.values(cave.chambers)) {
+      if (!ch.excavated) continue;
+      const openSlot = findOpenEggNestSlotInChamber(state, cave.id, ch, egg.id, true);
+      if (openSlot === null) continue;
+      const path = findShortestPath(cave, egg.chamberId, ch.id);
+      if (path === null) continue;
+      if (!bestNest || path.length < bestNest.dist) {
+        bestNest = { chamberId: ch.id, slotIndex: openSlot, dist: path.length };
+      }
+    }
+
+    if (bestNest) {
+      return {
+        kind: 'haul_egg',
+        sourceChamberId: egg.chamberId,
+        sourceSlotIndex: null,
+        destChamberId: bestNest.chamberId,
+        destSlotIndex: bestNest.slotIndex,
+        items: {},
+        eggId: egg.id,
+        pickedUp: false
+      };
+    }
+  }
+
+  // Priority 2: Help supply active construction sites & equipment crafting benches
+  for (const ch of Object.values(cave.chambers)) {
+    if (!ch.excavated) continue;
+    for (const slot of ch.slots) {
+      if (slot.buildingComponent) {
+        const key = `build_input:${ch.id}:${slot.index}`;
+        if (claimedDestSlots.has(key)) continue;
+        const task = findBuildInputHaulTask(cave, fromNode, ch.id, slot.index, carryBulk);
+        if (task) return task;
+      }
+      if (slot.component && slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+        const key = `craft_input:${ch.id}:${slot.index}`;
+        if (claimedDestSlots.has(key)) continue;
+        const craftTask = findCraftInputHaulTask(cave, fromNode, ch.id, slot.index, carryBulk);
+        if (craftTask) return craftTask;
+      }
+    }
+  }
+
+  // Priority 3: Sweep loose floor piles into safe storage (food first since it spoils!)
+  const categoryOrder: ItemCategory[] = ['food', 'material', 'equipment', 'treasure'];
+
+  for (const ch of Object.values(cave.chambers)) {
+    if (!ch.excavated) continue;
+    if (!hasAnyItems(ch.floorPile)) continue;
+    if (findShortestPath(cave, fromNode, ch.id) === null) continue;
+
+    for (const cat of categoryOrder) {
+      for (const [itemId, amt] of Object.entries(ch.floorPile)) {
+        if (amt <= 0 || getItemCategory(itemId) !== cat) continue;
+        const dest = findNearestStorageForItem(cave, ch.id, itemId);
+        if (!dest) continue;
+
+        const destSlot = cave.chambers[dest.chamberId].slots[dest.slotIndex];
+        const maxFit = getSlotMaxFitCount(destSlot, itemId);
+        const maxCarry = Math.max(1, Math.floor(carryBulk / getItemSize(itemId)));
+        const take = Math.min(amt, maxFit, maxCarry);
+        if (take <= 0) continue;
+
+        return {
+          kind: 'store_loose',
+          sourceChamberId: ch.id,
+          sourceSlotIndex: null,
+          destChamberId: dest.chamberId,
+          destSlotIndex: dest.slotIndex,
+          items: { [itemId]: take },
+          pickedUp: false
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function stepPassiveCaveLogistics(state: GameState, cave: Cave): void {
+  if (sumTreasureCount(cave.stockpiles) > 0) {
+    const observer = Object.values(state.critters).find(
+      (c) => c.caveId === cave.id && c.needs.health > 0
+    );
+    if (sparkNotionIfMissing(state, 'treasure_horde', observer?.id ?? null, 'observation')) {
+      if (observer) {
+        recordWitnessedEvent(
+          state,
+          observer,
+          'arcane',
+          'spotted_treasure',
+          'Marveled at gleaming treasure trinkets inside the cave.'
+        );
+      }
+      addLog(
+        state,
+        'discovery',
+        'Glinting trinkets stir a new Notion: "Glittering Pile" — ponder it in a Shaman\'s Workshop to unlock Treasure Hordes!',
+        {
+          title: 'Notion Sparked: Glittering Pile',
+          detail: 'Bright metals, glass, and gems hum with strange resonance when heaped together.',
+          openModal: 'mind'
+        }
+      );
+    }
+  }
+
+  for (const ch of Object.values(cave.chambers)) {
+    if (ch.excavated) {
+      for (const slot of ch.slots) {
+        if (slot.component === 'fire_pit' && slot.lit) {
+          const burnPerTick = 100 / FIRE_PIT_TICKS_PER_WOOD;
+          if (slot.fuelBuffer > 0) {
+            slot.fuelBuffer = Math.max(0, slot.fuelBuffer - burnPerTick);
+          } else if (getItemCount(ch.floorPile, 'wood') > 0) {
+            addItemCount(ch.floorPile, 'wood', -1);
+            slot.fuelBuffer = 100;
+          }
+        }
+      }
+    }
+
+    // Loose floor food spoilage
+    const looseFoodKey = Object.keys(ch.floorPile).find(
+      (id) => getItemCount(ch.floorPile, id) > 0 && getItemCategory(id) === 'food' && id !== 'dragonFood'
+    );
+    if (looseFoodKey) {
+      ch.spoilProgress += 100 / FLOOR_SPOIL_TICKS;
+      if (ch.spoilProgress >= 100) {
+        ch.spoilProgress = 0;
+        addItemCount(ch.floorPile, looseFoodKey, -1);
+        cave.foodLedger.spoiledToday += 1;
+        addLog(
+          state,
+          'warning',
+          `1 unstored ${getItemDef(looseFoodKey)?.name ?? looseFoodKey} spoiled on the damp floor of ${ch.name}. Build a Stone Cache!`
+        );
+      }
+    } else {
+      ch.spoilProgress = 0;
+    }
+  }
+}
+
+export function finalizeChamberExcavation(
+  state: GameState,
+  cave: Cave,
+  chamber: Chamber,
+  stoneYield: number,
+  clayYield: number
+): void {
+  chamber.excavated = true;
+  chamber.digProgress = 100;
+  addItemCount(chamber.floorPile, 'stone', stoneYield);
+  addItemCount(chamber.floorPile, 'clay', clayYield);
+  updatePocketVisibility(cave);
+  addLog(
+    state,
+    'good',
+    `Excavated ${chamber.name}! Loose stone (+${stoneYield}) and clay (+${clayYield}) are ready to haul.`,
+    {
+      title: `Chamber Excavated: ${chamber.name}`,
+      detail: `Size: ${chamber.size.toUpperCase()} (${chamber.slots.length} slot${chamber.slots.length > 1 ? 's' : ''}) • Elemental vein: ${chamber.env.elementalTag.toUpperCase()}\nYielded +${stoneYield} Rough Stone and +${clayYield} River Clay onto the chamber floor.`,
+      focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+    }
+  );
+}

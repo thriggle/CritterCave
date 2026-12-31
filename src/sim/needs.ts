@@ -1,0 +1,1231 @@
+import { COMPONENT_CATALOG } from '../data/components';
+import {
+  APPRENTICE_MENTOR_PONDER_BONUS,
+  APPRENTICESHIP_DURATION_TICKS,
+  BED_HEAL_PER_TICK,
+  ENERGY_DRAIN_IDLE_PER_TICK,
+  ENERGY_DRAIN_WORK_PER_TICK,
+  ENERGY_RECOVER_BED_PER_TICK,
+  ENERGY_RECOVER_FLOOR_PER_TICK,
+  ENERGY_SLEEP_THRESHOLD,
+  ENERGY_WAKE_THRESHOLD,
+  EXPAND_DIG_YIELD,
+  EXPAND_TO_LARGE_TICKS,
+  GRUB_FARM_CYCLE_TICKS,
+  GRUB_FARM_YIELD_GRUBS,
+  HUNGER_DRAIN_PER_TICK_ADULT,
+  HUNGER_DRAIN_PER_TICK_HATCHLING,
+  HUNGER_EAT_THRESHOLD,
+  IDLE_RECUPERATE_HEALTH_THRESHOLD,
+  LARGE_CHAMBER_SLOTS,
+  LARGE_DIG_TICKS,
+  LARGE_DIG_YIELD,
+  MAX_PERSONAL_RATIONS,
+  PREFERRED_FOOD_NUTRITION_MULT,
+  RATION_HUNGER_RESTORE,
+  SELF_AWAKENING_DURATION_TICKS,
+  SMALL_DIG_TICKS,
+  SMALL_DIG_YIELD,
+  SMOKE_COUGH_THRESHOLD,
+  SMOKE_HEALTH_DRAIN_PER_TICK,
+  STARVATION_HEALTH_DRAIN_PER_TICK,
+  TRAVEL_PROGRESS_PER_TICK,
+  WORKSHOP_BED_HEAL_BONUS_MULT,
+  WORKSHOP_TEND_HEAL_PER_TICK
+} from '../data/constants';
+import { getItemDef, getItemSize, itemHasTag } from '../data/items';
+import {
+  Cave,
+  Chamber,
+  ChamberSlot,
+  Critter,
+  CritterHaulTask,
+  GameState
+} from '../types/state';
+import { promoteCritterToShaman } from './breeding';
+import { getChamberSmokeWorkMultiplier } from './environment';
+import { addLog } from './factory';
+import { findShortestPath } from './graph';
+import { countEggsInNestSlot } from './incubation';
+import {
+  equipItemOnCritter,
+  finalizeChamberExcavation,
+  findBuildInputHaulTask,
+  findCraftInputHaulTask,
+  findIdleSweeperHaulTask,
+  getFloorClutterMultiplier
+} from './logistics';
+import {
+  advanceWorkshopWork,
+  hasPendingWorkshopWork,
+  trySparkNotionFromObservation
+} from './progression';
+import {
+  addInventoryInto,
+  addItemCount,
+  canSlotStoreItem,
+  chooseBestFoodItemFromInventory,
+  createChamberSlot,
+  createEmptyInventory,
+  findNearestEdibleFoodSourceForCritter,
+  findNearestStorageForItem,
+  getItemCount,
+  getSlotMaxFitCount,
+  hasAnyItems
+} from './resources';
+import {
+  addDomainExperience,
+  applyItemFoodBuff,
+  getCritterBedHealMultiplier,
+  getEffectiveCarryBulk,
+  getEffectiveDomainSkill,
+  hasEquippedAuthorityRegalia,
+  hasFullShamanMantle,
+  hasRecognizableAuthority,
+  recordWitnessedEvent,
+  tickCritterBuffs
+} from './stats';
+
+/**
+ * Advances a critter 1 tick toward `goalNodeId` along the cave graph.
+ * Returns `true` once the critter is physically standing at `goalNodeId`.
+ */
+export function moveCritterToward(cave: Cave, critter: Critter, goalNodeId: string): boolean {
+  if (critter.location.chamberId === goalNodeId && !critter.location.movingToChamberId) {
+    critter.location.pathQueue = [];
+    critter.location.travelProgress = 0;
+    return true;
+  }
+
+  if (critter.location.movingToChamberId) {
+    const nextNode = critter.location.movingToChamberId;
+    const activeConn = Object.values(cave.connections).find(
+      (c) =>
+        (c.fromId === critter.location.chamberId && c.toId === nextNode) ||
+        (c.toId === critter.location.chamberId && c.fromId === nextNode)
+    );
+    const ladderMult = activeConn?.enhancements.includes('ladder') ? 1.45 : 1;
+    critter.location.travelProgress += TRAVEL_PROGRESS_PER_TICK * ladderMult;
+    if (critter.location.travelProgress >= 1) {
+      critter.location.chamberId = critter.location.movingToChamberId;
+      critter.location.movingToChamberId = null;
+      critter.location.travelProgress = 0;
+    } else {
+      return false;
+    }
+  }
+
+  if (critter.location.chamberId === goalNodeId) {
+    critter.location.pathQueue = [];
+    return true;
+  }
+
+  const path = findShortestPath(cave, critter.location.chamberId, goalNodeId);
+  if (!path || path.length === 0) {
+    critter.location.pathQueue = [];
+    return false;
+  }
+
+  critter.location.movingToChamberId = path[0];
+  critter.location.pathQueue = path.slice(1);
+  critter.location.travelProgress = TRAVEL_PROGRESS_PER_TICK;
+  return false;
+}
+
+function findAvailableDenBed(
+  cave: Cave,
+  critter: Critter,
+  allCritters: Record<string, Critter>
+): { chamberId: string; slotIndex: number } | null {
+  let best: { chamberId: string; slotIndex: number; distance: number } | null = null;
+
+  for (const ch of Object.values(cave.chambers)) {
+    if (!ch.excavated) continue;
+    const path = findShortestPath(cave, critter.location.chamberId, ch.id);
+    if (path === null) continue;
+
+    for (const slot of ch.slots) {
+      if (slot.component !== 'den') continue;
+      const cap = COMPONENT_CATALOG['den'].bedCapacity;
+      const sleepers = Object.values(allCritters).filter(
+        (other) =>
+          other.id !== critter.id &&
+          other.needs.health > 0 &&
+          other.sleepingChamberId === ch.id &&
+          other.sleepingSlotIndex === slot.index
+      ).length;
+
+      if (sleepers < cap) {
+        if (!best || path.length < best.distance) {
+          best = { chamberId: ch.id, slotIndex: slot.index, distance: path.length };
+        }
+      }
+    }
+  }
+
+  return best ? { chamberId: best.chamberId, slotIndex: best.slotIndex } : null;
+}
+
+function hasActiveStaffedWorkshop(cave: Cave, allCritters: Record<string, Critter>): boolean {
+  return Object.values(allCritters).some((c) => {
+    if (
+      c.caveId !== cave.id ||
+      c.needs.health <= 0 ||
+      c.role !== 'shaman' ||
+      c.assignment.mode !== 'chamber' ||
+      !c.assignment.targetId ||
+      c.assignment.slotIndex === null ||
+      c.activity === 'on_mission'
+    ) {
+      return false;
+    }
+    const ch = cave.chambers[c.assignment.targetId];
+    const slot = ch?.slots[c.assignment.slotIndex];
+    return Boolean(ch?.excavated && slot?.component === 'shaman_workshop' && !slot.buildingComponent);
+  });
+}
+
+function eatOnePersonalRation(state: GameState, cave: Cave, critter: Critter): void {
+  const foodId = critter.carriedRations.shift();
+  if (!foodId) return;
+
+  const def = getItemDef(foodId);
+  const baseNutrition = def?.nutrition ?? RATION_HUNGER_RESTORE;
+  const isPreferred = critter.preferredFoodTags.some((tag) => itemHasTag(foodId, tag));
+  const nutritionGain = Math.round(
+    baseNutrition * (isPreferred ? PREFERRED_FOOD_NUTRITION_MULT : 1)
+  );
+
+  critter.needs.hunger = Math.min(100, critter.needs.hunger + nutritionGain);
+  cave.foodLedger.consumedToday += 1;
+  critter.starvingAlerted = false;
+
+  // Restorative instant heal + timed food buffs
+  if (def?.healInstant && def.healInstant > 0) {
+    critter.needs.health = Math.min(100, critter.needs.health + def.healInstant);
+  }
+  applyItemFoodBuff(state, critter, foodId);
+
+  // Morbid reflection memory when eating a cooled dormant clutch egg
+  if (foodId === 'cold_egg') {
+    recordWitnessedEvent(
+      state,
+      critter,
+      'nursing',
+      'ate_cold_egg',
+      'Reluctantly ate a cooled dormant clutch egg to stave off hunger.'
+    );
+    trySparkNotionFromObservation(state, critter, 'ate_cold_egg');
+  }
+
+  // Stage 2 Development: record consumed food & material tags onto hatchling dietExposure
+  if (critter.role === 'hatchling' && def) {
+    const uniqueTags = new Set<string>([...def.tags, ...def.materials]);
+    uniqueTags.delete('food');
+    for (const tag of uniqueTags) {
+      critter.dietExposure[tag] = (critter.dietExposure[tag] ?? 0) + 1;
+    }
+  }
+}
+
+function refillPersonalRationsHere(cave: Cave, critter: Critter): boolean {
+  const ch = cave.chambers[critter.location.chamberId];
+  if (!ch || !ch.excavated) return false;
+
+  let refilled = false;
+  while (critter.carriedRations.length < MAX_PERSONAL_RATIONS) {
+    let grabbed = false;
+
+    for (const slot of ch.slots) {
+      if (!slot.component) continue;
+      const picked = chooseBestFoodItemFromInventory(critter, slot.stored);
+      if (picked) {
+        addItemCount(slot.stored, picked, -1);
+        critter.carriedRations.push(picked);
+        grabbed = true;
+        refilled = true;
+        break;
+      }
+    }
+
+    if (!grabbed) {
+      const picked = chooseBestFoodItemFromInventory(critter, ch.floorPile);
+      if (picked) {
+        addItemCount(ch.floorPile, picked, -1);
+        critter.carriedRations.push(picked);
+        grabbed = true;
+        refilled = true;
+      }
+    }
+
+    if (!grabbed) break;
+  }
+
+  return refilled;
+}
+
+function executeHaulStep(
+  state: GameState,
+  cave: Cave,
+  critter: Critter,
+  task: CritterHaulTask
+): void {
+  critter.activity = 'hauling';
+
+  // Physical floor-egg hauling to an Egg Nest!
+  if (task.kind === 'haul_egg') {
+    const egg = task.eggId ? state.eggs[task.eggId] : undefined;
+    if (!egg) {
+      critter.carryingEggId = null;
+      critter.haulTask = null;
+      return;
+    }
+
+    if (!task.pickedUp) {
+      if (egg.nestedSlotIndex !== null) {
+        critter.haulTask = null;
+        return;
+      }
+      if (!moveCritterToward(cave, critter, egg.chamberId)) return;
+
+      critter.carryingEggId = egg.id;
+      task.pickedUp = true;
+      return;
+    }
+
+    if (!moveCritterToward(cave, critter, task.destChamberId)) return;
+
+    const destChamber = cave.chambers[task.destChamberId];
+    const destSlot = destChamber?.slots[task.destSlotIndex];
+    const cap = COMPONENT_CATALOG.egg_nest.eggCapacity;
+    const currentCount = destChamber
+      ? countEggsInNestSlot(state, cave.id, destChamber.id, task.destSlotIndex, egg.id)
+      : cap;
+
+    if (
+      destChamber &&
+      destChamber.excavated &&
+      destSlot &&
+      destSlot.component === 'egg_nest' &&
+      !destSlot.buildingComponent &&
+      currentCount < cap
+    ) {
+      egg.chamberId = destChamber.id;
+      egg.nestedSlotIndex = destSlot.index;
+      egg.targetNestChamberId = null;
+      egg.targetNestSlotIndex = null;
+      addDomainExperience(critter, 'nursing', 1.2);
+      addLog(
+        state,
+        'info',
+        `${critter.name} gently nestled an egg (${egg.id}) into ${destChamber.name} Egg Nest.`
+      );
+    } else {
+      const fallbackCh =
+        destChamber && destChamber.excavated
+          ? destChamber
+          : cave.chambers[critter.location.chamberId];
+      if (fallbackCh) {
+        egg.chamberId = fallbackCh.id;
+      }
+      egg.nestedSlotIndex = null;
+      egg.targetNestChamberId = null;
+      egg.targetNestSlotIndex = null;
+    }
+
+    critter.carryingEggId = null;
+    critter.haulTask = null;
+    return;
+  }
+
+  if (!task.pickedUp) {
+    if (!moveCritterToward(cave, critter, task.sourceChamberId)) return;
+
+    const srcChamber = cave.chambers[task.sourceChamberId];
+    if (!srcChamber) {
+      critter.haulTask = null;
+      return;
+    }
+
+    const srcBundle =
+      task.sourceSlotIndex !== null
+        ? srcChamber.slots[task.sourceSlotIndex]?.stored
+        : srcChamber.floorPile;
+    if (!srcBundle) {
+      critter.haulTask = null;
+      return;
+    }
+
+    const pickedBundle = createEmptyInventory();
+    for (const [itemId, wanted] of Object.entries(task.items)) {
+      const avail = getItemCount(srcBundle, itemId);
+      const take = Math.min(wanted, avail);
+      if (take > 0) {
+        addItemCount(srcBundle, itemId, -take);
+        addItemCount(pickedBundle, itemId, take);
+      }
+    }
+
+    if (!hasAnyItems(pickedBundle)) {
+      critter.haulTask = null;
+      return;
+    }
+
+    critter.cargo = pickedBundle;
+    task.items = { ...pickedBundle };
+    task.pickedUp = true;
+    return;
+  }
+
+  // Deliver picked-up mixed cargo to destination
+  if (!moveCritterToward(cave, critter, task.destChamberId)) return;
+
+  const destChamber = cave.chambers[task.destChamberId];
+  const destSlot = destChamber?.slots[task.destSlotIndex];
+  if (!destChamber || !hasAnyItems(critter.cargo)) {
+    critter.cargo = createEmptyInventory();
+    critter.haulTask = null;
+    return;
+  }
+
+  if (
+    (task.kind === 'build_input' && destSlot && destSlot.buildingComponent) ||
+    (task.kind === 'craft_input' && destSlot && destSlot.craftingItemId)
+  ) {
+    addInventoryInto(destSlot.deliveredMaterials, critter.cargo);
+  } else if (task.kind === 'refuel_fire' && destSlot && destSlot.component === 'fire_pit') {
+    const woodAmt = getItemCount(critter.cargo, 'wood');
+    destSlot.fuelBuffer = Math.min(200, destSlot.fuelBuffer + woodAmt * 100);
+    addDomainExperience(critter, 'fire', 1.2);
+  } else if (destSlot && destSlot.component) {
+    for (const [itemId, amt] of Object.entries(critter.cargo)) {
+      if (amt <= 0) continue;
+      const maxFit = getSlotMaxFitCount(destSlot, itemId);
+      const fit = Math.min(maxFit, amt);
+      if (fit > 0) {
+        addItemCount(destSlot.stored, itemId, fit);
+      }
+      const leftover = amt - fit;
+      if (leftover > 0) {
+        addItemCount(destChamber.floorPile, itemId, leftover);
+      }
+    }
+  } else {
+    addInventoryInto(destChamber.floorPile, critter.cargo);
+  }
+
+  critter.cargo = createEmptyInventory();
+  critter.haulTask = null;
+}
+
+function advanceSlotEquipmentCraft(
+  state: GameState,
+  cave: Cave,
+  critter: Critter,
+  chamber: Chamber,
+  slot: ChamberSlot,
+  envWorkMult: number
+): boolean {
+  if (!slot.craftingItemId || (slot.craftQueueCount ?? 0) <= 0) {
+    return false;
+  }
+
+  const itemDef = getItemDef(slot.craftingItemId);
+  if (!itemDef || !itemDef.craftCost) {
+    slot.craftingItemId = null;
+    slot.craftQueueCount = 0;
+    slot.craftProgress = 0;
+    return false;
+  }
+
+  const carryBulk = getEffectiveCarryBulk(critter);
+  const needsMaterials = Object.entries(itemDef.craftCost).some(
+    ([matId, req]) => getItemCount(slot.deliveredMaterials, matId) < req
+  );
+
+  if (needsMaterials) {
+    const inputTask = findCraftInputHaulTask(
+      cave,
+      critter.location.chamberId,
+      chamber.id,
+      slot.index,
+      carryBulk
+    );
+    if (inputTask) {
+      critter.haulTask = inputTask;
+      executeHaulStep(state, cave, critter, inputTask);
+      return true;
+    }
+    return false;
+  }
+
+  if (!moveCritterToward(cave, critter, chamber.id)) {
+    critter.activity = 'working';
+    return true;
+  }
+
+  critter.activity = 'working';
+  const craftTicks = Math.max(20, itemDef.craftTicks ?? 150);
+  const craftSkillMult = 1 + getEffectiveDomainSkill(critter, 'crafting') * 0.004;
+  slot.craftProgress = Math.min(
+    100,
+    (slot.craftProgress ?? 0) + (100 / craftTicks) * envWorkMult * craftSkillMult
+  );
+  slot.workProgress = slot.craftProgress;
+  addDomainExperience(critter, 'crafting', 0.05);
+  if (itemHasTag(itemDef.id, 'weapon')) {
+    addDomainExperience(critter, 'smacking', 0.02);
+  }
+
+  if (chamber.env.heat >= 30 || chamber.env.smoke >= 20) {
+    addDomainExperience(critter, 'fire', 0.02);
+  }
+  if (slot.craftProgress >= 100) {
+    for (const [matId, req] of Object.entries(itemDef.craftCost)) {
+      if (req > 0) {
+        addItemCount(slot.deliveredMaterials, matId, -req);
+      }
+    }
+
+    const craftedId = itemDef.id;
+    const remainingQueue = Math.max(0, (slot.craftQueueCount ?? 1) - 1);
+    slot.craftQueueCount = remainingQueue;
+    slot.craftProgress = 0;
+    slot.workProgress = 0;
+    if (remainingQueue <= 0) {
+      slot.craftingItemId = null;
+    }
+
+    // Store directly inside Armory rack if space permits, else haul to nearest storage or floor
+    if (canSlotStoreItem(slot, craftedId) && getSlotMaxFitCount(slot, craftedId) >= 1) {
+      addItemCount(slot.stored, craftedId, 1);
+    } else {
+      const dest = findNearestStorageForItem(cave, chamber.id, craftedId);
+      if (dest) {
+        critter.cargo = { [craftedId]: 1 };
+        critter.haulTask = {
+          kind: 'store_loose',
+          sourceChamberId: chamber.id,
+          sourceSlotIndex: null,
+          destChamberId: dest.chamberId,
+          destSlotIndex: dest.slotIndex,
+          items: { [craftedId]: 1 },
+          pickedUp: true
+        };
+      } else {
+        addItemCount(chamber.floorPile, craftedId, 1);
+      }
+    }
+
+    recordWitnessedEvent(
+      state,
+      critter,
+      'crafting',
+      'crafted_gear',
+      `Crafted ${itemDef.name} in ${chamber.name}.`
+    );
+    trySparkNotionFromObservation(state, critter, 'crafted_gear');
+    addLog(state, 'good', `${critter.name} crafted ${itemDef.name} in ${chamber.name}!`, {
+      title: `Gear Crafted: ${itemDef.name}`,
+      detail: `${itemDef.description}\nCrafted by ${critter.name} at ${chamber.name}.`,
+      focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+    });
+  }
+
+  return true;
+}
+
+function stepAssignedChamberWork(
+  state: GameState,
+  cave: Cave,
+  critter: Critter,
+  chamber: Chamber,
+  slotIndex: number | null
+): boolean {
+  const carryBulk = getEffectiveCarryBulk(critter);
+
+  // 1. Unexcavated chamber -> Digging!
+  if (!chamber.excavated) {
+    if (!moveCritterToward(cave, critter, chamber.id)) {
+      critter.activity = 'digging';
+      return true;
+    }
+    critter.activity = 'digging';
+    const earthSkillBonus = 1 + getEffectiveDomainSkill(critter, 'earth') * 0.004;
+    const totalTicks = chamber.size === 'large' ? LARGE_DIG_TICKS : SMALL_DIG_TICKS;
+    chamber.digProgress = Math.min(100, chamber.digProgress + (100 / totalTicks) * earthSkillBonus);
+    addDomainExperience(critter, 'earth', 0.04);
+
+    if (chamber.digProgress >= 100) {
+      const baseYield = chamber.size === 'large' ? LARGE_DIG_YIELD : SMALL_DIG_YIELD;
+      const pocketBonus = chamber.env.elementalTag !== 'none' ? 2 : 0;
+      finalizeChamberExcavation(
+        state,
+        cave,
+        chamber,
+        baseYield.stone + pocketBonus,
+        baseYield.clay + (pocketBonus > 0 ? 1 : 0)
+      );
+      recordWitnessedEvent(
+        state,
+        critter,
+        'earth',
+        'chamber_dug',
+        `Hollowed out ${chamber.name} (${chamber.env.elementalTag} rock).`
+      );
+      trySparkNotionFromObservation(state, critter, 'chamber_dug');
+      const dest = findNearestStorageForItem(cave, chamber.id, 'stone');
+      const looseStone = getItemCount(chamber.floorPile, 'stone');
+      if (dest && looseStone > 0) {
+        const maxCarry = Math.max(1, Math.floor(carryBulk / getItemSize('stone')));
+        critter.haulTask = {
+          kind: 'store_loose',
+          sourceChamberId: chamber.id,
+          sourceSlotIndex: null,
+          destChamberId: dest.chamberId,
+          destSlotIndex: dest.slotIndex,
+          items: { stone: Math.min(looseStone, dest.maxFit, maxCarry) },
+          pickedUp: false
+        };
+      } else if (slotIndex === null) {
+        critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      }
+    }
+    return true;
+  }
+
+  // 2. Expanding Small -> Large chamber
+  if (chamber.expandingToLarge && slotIndex === null) {
+    if (!moveCritterToward(cave, critter, chamber.id)) {
+      critter.activity = 'digging';
+      return true;
+    }
+    critter.activity = 'digging';
+    const expandWorkMult =
+      getFloorClutterMultiplier(chamber) * getChamberSmokeWorkMultiplier(chamber);
+    chamber.expandProgress = Math.min(
+      100,
+      chamber.expandProgress + (100 / EXPAND_TO_LARGE_TICKS) * expandWorkMult
+    );
+    addDomainExperience(critter, 'earth', 0.04);
+
+    if (chamber.expandProgress >= 100) {
+      chamber.expandingToLarge = false;
+      chamber.expandProgress = 100;
+      chamber.size = 'large';
+      while (chamber.slots.length < LARGE_CHAMBER_SLOTS) {
+        chamber.slots.push(createChamberSlot(chamber.slots.length, null));
+      }
+      addItemCount(chamber.floorPile, 'stone', EXPAND_DIG_YIELD.stone);
+      addItemCount(chamber.floorPile, 'clay', EXPAND_DIG_YIELD.clay);
+      critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      addLog(
+        state,
+        'good',
+        `${chamber.name} expanded into a 3-slot Large Chamber (+${EXPAND_DIG_YIELD.stone} stone, +${EXPAND_DIG_YIELD.clay} clay)!`,
+        {
+          title: `Large Cavern Expanded: ${chamber.name}`,
+          detail: `Now holds 3 component slots for multi-room synergies. Yielded +${EXPAND_DIG_YIELD.stone} Stone and +${EXPAND_DIG_YIELD.clay} Clay.`,
+          focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+        }
+      );
+    }
+    return true;
+  }
+
+  // Resolve target slot
+  const slot: ChamberSlot | undefined =
+    slotIndex !== null
+      ? chamber.slots[slotIndex]
+      : chamber.slots.find((s) => s.buildingComponent !== null) ??
+        chamber.slots.find(
+          (s) =>
+            s.component !== null &&
+            COMPONENT_CATALOG[s.component].maxWorkers > 0 &&
+            (s.component !== 'shaman_workshop' || critter.role === 'shaman')
+        );
+
+  if (!slot) {
+    critter.activity = 'idle';
+    return false;
+  }
+
+  // 3. Slot under construction -> Fetch required materials first, then hammer buildProgress!
+  if (slot.buildingComponent) {
+    const def = COMPONENT_CATALOG[slot.buildingComponent];
+    const needsMaterials = Object.entries(def.cost).some(
+      ([itemId, req]) => getItemCount(slot.deliveredMaterials, itemId) < req
+    );
+
+    if (needsMaterials) {
+      const inputTask = findBuildInputHaulTask(
+        cave,
+        critter.location.chamberId,
+        chamber.id,
+        slot.index,
+        carryBulk
+      );
+      if (inputTask) {
+        critter.haulTask = inputTask;
+        executeHaulStep(state, cave, critter, inputTask);
+        return true;
+      }
+      critter.activity = 'idle';
+      return false;
+    }
+
+    if (!moveCritterToward(cave, critter, chamber.id)) {
+      critter.activity = 'building';
+      return true;
+    }
+
+    critter.activity = 'building';
+    const buildWorkMult =
+      getFloorClutterMultiplier(chamber) *
+      getChamberSmokeWorkMultiplier(chamber) *
+      (1 + getEffectiveDomainSkill(critter, 'crafting') * 0.003);
+    slot.buildProgress = Math.min(
+      100,
+      slot.buildProgress + (100 / def.buildTicks) * buildWorkMult
+    );
+    addDomainExperience(critter, 'crafting', 0.04);
+    if (chamber.env.heat >= 30 || chamber.env.smoke >= 20) {
+      addDomainExperience(critter, 'fire', 0.02);
+    }
+
+    if (slot.buildProgress >= 100) {
+      const finishedType = slot.buildingComponent;
+      slot.component = finishedType;
+      slot.buildingComponent = null;
+      slot.buildProgress = 100;
+      slot.deliveredMaterials = createEmptyInventory();
+      slot.workProgress = 0;
+      if (finishedType === 'fire_pit') {
+        slot.lit = true;
+        slot.fuelBuffer = 100;
+      }
+      recordWitnessedEvent(
+        state,
+        critter,
+        'crafting',
+        `built_${finishedType}`,
+        `Constructed ${def.name} in ${chamber.name}.`
+      );
+      trySparkNotionFromObservation(state, critter, `built_${finishedType}`);
+      addLog(state, 'good', `Completed ${def.name} in ${chamber.name}!`, {
+        title: `Construction Complete: ${def.name}`,
+        detail: `${def.description}\nBuilt by ${critter.name} in ${chamber.name}.`,
+        focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+      });
+
+      if (def.maxWorkers === 0) {
+        critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      } else {
+        critter.assignment.slotIndex = slot.index;
+      }
+    }
+    return true;
+  }
+
+  // 4. Operational productive slot (Grub Farm, Shaman's Workshop, Egg Nest)
+  const envWorkMult =
+    getFloorClutterMultiplier(chamber) * getChamberSmokeWorkMultiplier(chamber);
+
+  if (chamber.env.heat >= 30 || chamber.env.smoke >= 20) {
+    addDomainExperience(critter, 'fire', 0.02);
+  }
+
+  if (slot.component === 'grub_farm') {
+    if (!moveCritterToward(cave, critter, chamber.id)) {
+      critter.activity = 'working';
+      return true;
+    }
+    critter.activity = 'working';
+    const herbBonus = 1 + getEffectiveDomainSkill(critter, 'herbology') * 0.004;
+    slot.workProgress += (100 / GRUB_FARM_CYCLE_TICKS) * envWorkMult * herbBonus;
+    addDomainExperience(critter, 'herbology', 0.03);
+
+    if (slot.workProgress >= 100) {
+      slot.workProgress -= 100;
+      cave.foodLedger.producedToday += GRUB_FARM_YIELD_GRUBS;
+
+      const dest = findNearestStorageForItem(cave, chamber.id, 'grubs');
+      if (dest) {
+        critter.cargo = { grubs: GRUB_FARM_YIELD_GRUBS };
+        critter.haulTask = {
+          kind: 'store_loose',
+          sourceChamberId: chamber.id,
+          sourceSlotIndex: null,
+          destChamberId: dest.chamberId,
+          destSlotIndex: dest.slotIndex,
+          items: { grubs: GRUB_FARM_YIELD_GRUBS },
+          pickedUp: true
+        };
+      } else {
+        addItemCount(chamber.floorPile, 'grubs', GRUB_FARM_YIELD_GRUBS);
+      }
+    }
+    return true;
+  }
+
+  if (slot.component === 'shaman_workshop') {
+    const slotStaff = Object.values(state.critters).filter(
+      (c) =>
+        c.caveId === cave.id &&
+        c.needs.health > 0 &&
+        c.assignment.mode === 'chamber' &&
+        c.assignment.targetId === chamber.id &&
+        c.assignment.slotIndex === slot.index
+    );
+
+    if (critter.role === 'worker') {
+      // Allow worker in emergency 0-Shaman cave to craft queued regalia too
+      const livingShamans = Object.values(state.critters).filter(
+        (c) => c.caveId === cave.id && c.needs.health > 0 && c.role === 'shaman'
+      );
+      if (
+        livingShamans.length === 0 &&
+        slot.craftingItemId &&
+        (slot.craftQueueCount ?? 0) > 0
+      ) {
+        if (advanceSlotEquipmentCraft(state, cave, critter, chamber, slot, envWorkMult)) {
+          return true;
+        }
+      }
+
+      const mentor = slotStaff.find(
+        (c) => c.role === 'shaman' && hasRecognizableAuthority(c)
+      );
+
+      if (!mentor && livingShamans.length > 0) {
+        critter.activity = 'idle';
+        return false;
+      }
+
+      if (!moveCritterToward(cave, critter, chamber.id)) {
+        critter.activity = 'working';
+        return true;
+      }
+
+      critter.activity = 'working';
+      addDomainExperience(critter, 'arcane', 0.04);
+      addDomainExperience(critter, 'social', 0.03);
+      addDomainExperience(critter, 'nursing', 0.02);
+
+      if (mentor) {
+        // Path 1: Mentored Apprenticeship
+        const mantleMult = hasFullShamanMantle(mentor) ? 1.25 : 1;
+        critter.apprenticeshipProgress = Math.min(
+          100,
+          critter.apprenticeshipProgress +
+            (100 / APPRENTICESHIP_DURATION_TICKS) * envWorkMult * mantleMult
+        );
+
+        if (critter.apprenticeshipProgress >= 100) {
+          if (hasEquippedAuthorityRegalia(critter)) {
+            promoteCritterToShaman(state, critter, 'apprenticeship');
+          } else {
+            // Auto-equip an available Totem Headdress or Bone Staff if stocked
+            const regaliaId = Object.keys(cave.stockpiles).find(
+              (id) => (cave.stockpiles[id] ?? 0) > 0 && itemHasTag(id, 'regalia_authority')
+            );
+            if (regaliaId) {
+              equipItemOnCritter(state, critter.id, regaliaId);
+            }
+          }
+        }
+      } else {
+        // Path 2: Emergency 0-Shaman Self-Awakening (0.5x speed, no regalia gate)
+        critter.apprenticeshipProgress = Math.min(
+          100,
+          critter.apprenticeshipProgress +
+            (100 / SELF_AWAKENING_DURATION_TICKS) * envWorkMult
+        );
+        slot.workProgress = critter.apprenticeshipProgress;
+        if (critter.apprenticeshipProgress >= 100) {
+          promoteCritterToShaman(state, critter, 'self_awakening');
+        }
+      }
+      return true;
+    }
+
+    if (critter.role !== 'shaman') {
+      critter.activity = 'idle';
+      return false;
+    }
+
+    if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+      if (advanceSlotEquipmentCraft(state, cave, critter, chamber, slot, envWorkMult)) {
+        return true;
+      }
+    }
+
+    const hasCoApprentice = slotStaff.some(
+      (c) =>
+        c.id !== critter.id &&
+        c.role === 'worker' &&
+        c.location.chamberId === chamber.id &&
+        !c.location.movingToChamberId
+    );
+    const hasCoShaman = slotStaff.some(
+      (c) =>
+        c.id !== critter.id &&
+        c.role === 'shaman' &&
+        c.location.chamberId === chamber.id &&
+        !c.location.movingToChamberId
+    );
+    const coWorkerBonusMult = hasCoApprentice
+      ? 1 + APPRENTICE_MENTOR_PONDER_BONUS
+      : hasCoShaman
+        ? 0.75 // 2 Shamans x 0.75 = 1.5x combined diminishing returns
+        : 1;
+
+    const hasIdeasOrTablets = hasPendingWorkshopWork(state);
+    const injuredTargets = Object.values(state.critters)
+      .filter((c) => c.caveId === cave.id && c.needs.health > 0 && c.needs.health < 100)
+      .sort((a, b) => a.needs.health - b.needs.health);
+
+    if (!hasIdeasOrTablets && injuredTargets.length === 0) {
+      // Stay active at the dais if mentoring a co-assigned Apprentice!
+      if (slotStaff.some((c) => c.role === 'worker')) {
+        if (!moveCritterToward(cave, critter, chamber.id)) {
+          critter.activity = 'working';
+          return true;
+        }
+        critter.activity = 'working';
+        addDomainExperience(critter, 'social', 0.03);
+        return true;
+      }
+      slot.workProgress = 0;
+      critter.activity = 'idle';
+      return false;
+    }
+
+    if (!moveCritterToward(cave, critter, chamber.id)) {
+      critter.activity = hasIdeasOrTablets ? 'working' : 'tending_wounds';
+      return true;
+    }
+
+    if (hasIdeasOrTablets) {
+      critter.activity = 'working';
+      return advanceWorkshopWork(state, critter, slot, envWorkMult, coWorkerBonusMult);
+    }
+
+    // Active wound-tending when staffed Shaman has no Idea/Tablet queued
+    critter.activity = 'tending_wounds';
+    const patient = injuredTargets[0];
+    const prevHp = patient.needs.health;
+    const nursingScale = 1 + getEffectiveDomainSkill(critter, 'nursing') * 0.01;
+    patient.needs.health = Math.min(
+      100,
+      patient.needs.health + WORKSHOP_TEND_HEAL_PER_TICK * nursingScale * envWorkMult
+    );
+    addDomainExperience(critter, 'nursing', 0.04);
+    addDomainExperience(critter, 'herbology', 0.02);
+    if (prevHp < 100 && patient.needs.health >= 100) {
+      recordWitnessedEvent(
+        state,
+        critter,
+        'nursing',
+        'tended_wounds',
+        `Nursed ${patient.name} back to full health.`
+      );
+      trySparkNotionFromObservation(state, critter, 'tended_wounds');
+    }
+    slot.workProgress = Math.floor(patient.needs.health);
+    return true;
+  }
+
+  if (slot.component === 'armory') {
+    if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+      if (advanceSlotEquipmentCraft(state, cave, critter, chamber, slot, envWorkMult)) {
+        return true;
+      }
+    }
+    slot.workProgress = 0;
+    critter.activity = 'idle';
+    return false;
+  }
+
+  if (slot.component === 'egg_nest') {
+    const eggsHere = Object.values(state.eggs).filter(
+      (e) => e.caveId === cave.id && e.chamberId === chamber.id
+    );
+    if (eggsHere.length === 0) {
+      slot.workProgress = 0;
+      critter.activity = 'idle';
+      return false;
+    }
+    if (!moveCritterToward(cave, critter, chamber.id)) {
+      critter.activity = 'working';
+      return true;
+    }
+    critter.activity = 'working';
+    addDomainExperience(critter, 'nursing', 0.03);
+    const leadProgress = Math.max(...eggsHere.map((e) => e.progress));
+    slot.workProgress = Math.min(100, leadProgress);
+    return true;
+  }
+
+  critter.activity = 'idle';
+  return false;
+}
+
+export function stepCritterNeedsAndWork(state: GameState): void {
+  const deadIds: string[] = [];
+
+  for (const critter of Object.values(state.critters)) {
+    if (critter.needs.health <= 0) {
+      deadIds.push(critter.id);
+      continue;
+    }
+
+    const cave = state.caves[critter.caveId];
+    if (!cave) continue;
+
+    // 0. Tick active food/poultice buffs (restorative regen, bravery boosts, etc.)
+    const buffHeal = tickCritterBuffs(critter);
+    if (buffHeal > 0) {
+      critter.needs.health = Math.min(100, critter.needs.health + buffHeal);
+    }
+
+    // 1. Continuous hunger decay
+    const hungerDrain =
+      critter.role === 'hatchling'
+        ? HUNGER_DRAIN_PER_TICK_HATCHLING
+        : HUNGER_DRAIN_PER_TICK_ADULT;
+    critter.needs.hunger = Math.max(0, critter.needs.hunger - hungerDrain);
+
+    // Quick in-place meal from personal ration pouch when hungry (< 40)
+    if (critter.needs.hunger < HUNGER_EAT_THRESHOLD && critter.carriedRations.length > 0) {
+      eatOnePersonalRation(state, cave, critter);
+    }
+
+    // Starvation health drain at 0 hunger
+    if (critter.needs.hunger <= 0) {
+      critter.needs.health = Math.max(
+        0,
+        critter.needs.health - STARVATION_HEALTH_DRAIN_PER_TICK
+      );
+      if (!critter.starvingAlerted) {
+        critter.starvingAlerted = true;
+        addLog(
+          state,
+          'danger',
+          `${critter.name} is starving! Forage or harvest food immediately!`
+        );
+      }
+      if (critter.needs.health <= 0) {
+        addLog(state, 'danger', `${critter.name} has perished from starvation.`);
+        deadIds.push(critter.id);
+        continue;
+      }
+    }
+
+    // Off-map foraging / mission critters are stepped by missions.ts
+    if (critter.activity === 'on_mission') {
+      continue;
+    }
+
+    // Mild coughing health drain in heavy underground smoke (smoke >= 75)
+    const currentChamber = cave.chambers[critter.location.chamberId];
+    if (
+      currentChamber &&
+      currentChamber.excavated &&
+      currentChamber.env.smoke >= SMOKE_COUGH_THRESHOLD
+    ) {
+      critter.needs.health = Math.max(0, critter.needs.health - SMOKE_HEALTH_DRAIN_PER_TICK);
+      if (critter.needs.health <= 0) {
+        addLog(state, 'danger', `${critter.name} succumbed to choking underground smoke.`);
+        deadIds.push(critter.id);
+        continue;
+      }
+    }
+
+    // 2. Sleeping & Recuperation cycle (Sleeping Den beds heal steadily; bare stone heals 0)
+    const isSleeping =
+      critter.activity === 'sleeping_bed' || critter.activity === 'sleeping_floor';
+    const needsEnergySleep = critter.needs.energy < ENERGY_SLEEP_THRESHOLD;
+    const wantsIdleRecuperation =
+      critter.assignment.mode === 'idle' &&
+      !critter.haulTask &&
+      critter.needs.health < IDLE_RECUPERATE_HEALTH_THRESHOLD &&
+      findAvailableDenBed(cave, critter, state.critters) !== null;
+
+    if (isSleeping || needsEnergySleep || wantsIdleRecuperation) {
+      if (critter.sleepingChamberId === null) {
+        const bed = findAvailableDenBed(cave, critter, state.critters);
+        if (bed) {
+          critter.sleepingChamberId = bed.chamberId;
+          critter.sleepingSlotIndex = bed.slotIndex;
+        }
+      }
+
+      if (critter.sleepingChamberId !== null) {
+        const arrivedAtBed = moveCritterToward(cave, critter, critter.sleepingChamberId);
+        critter.activity = 'sleeping_bed';
+        if (arrivedAtBed) {
+          critter.needs.energy = Math.min(100, critter.needs.energy + ENERGY_RECOVER_BED_PER_TICK);
+          const workshopMult = hasActiveStaffedWorkshop(cave, state.critters)
+            ? WORKSHOP_BED_HEAL_BONUS_MULT
+            : 1;
+          const buffMult = getCritterBedHealMultiplier(critter, cave);
+          critter.needs.health = Math.min(
+            100,
+            critter.needs.health + BED_HEAL_PER_TICK * workshopMult * buffMult
+          );
+          const hasDenRoommate = Object.values(state.critters).some(
+            (other) =>
+              other.id !== critter.id &&
+              other.caveId === cave.id &&
+              other.needs.health > 0 &&
+              other.sleepingChamberId === critter.sleepingChamberId
+          );
+          if (hasDenRoommate) {
+            addDomainExperience(critter, 'social', 0.02);
+          }
+        }
+      } else {
+        // Nap in-place on bare cave stone (slow energy, zero HP healing)
+        critter.activity = 'sleeping_floor';
+        critter.needs.energy = Math.min(100, critter.needs.energy + ENERGY_RECOVER_FLOOR_PER_TICK);
+      }
+
+      const doneHealing =
+        critter.assignment.mode !== 'idle' ||
+        critter.sleepingChamberId === null ||
+        critter.needs.health >= 98;
+      if (critter.needs.energy >= ENERGY_WAKE_THRESHOLD && doneHealing) {
+        critter.sleepingChamberId = null;
+        critter.sleepingSlotIndex = null;
+        critter.activity = 'fetching_rations';
+      }
+      continue;
+    }
+
+    // 3. Refill personal ration pouch at nearest stocked Cache / Makeshift Stash
+    const wantsWakeRefill =
+      critter.activity === 'fetching_rations' &&
+      critter.carriedRations.length < MAX_PERSONAL_RATIONS;
+    const urgentHungryFetch =
+      critter.needs.hunger < HUNGER_EAT_THRESHOLD && critter.carriedRations.length === 0;
+
+    if (wantsWakeRefill || urgentHungryFetch) {
+      const foodSrc = findNearestEdibleFoodSourceForCritter(
+        cave,
+        critter.location.chamberId,
+        critter
+      );
+      if (foodSrc) {
+        critter.activity = 'fetching_rations';
+        if (moveCritterToward(cave, critter, foodSrc.chamberId)) {
+          refillPersonalRationsHere(cave, critter);
+          if (critter.needs.hunger < HUNGER_EAT_THRESHOLD && critter.carriedRations.length > 0) {
+            eatOnePersonalRation(state, cave, critter);
+          }
+          critter.activity = 'idle';
+        }
+        critter.needs.energy = Math.max(0, critter.needs.energy - ENERGY_DRAIN_IDLE_PER_TICK);
+        continue;
+      } else {
+        if (critter.activity === 'fetching_rations') {
+          critter.activity = 'idle';
+        }
+      }
+    }
+
+    // Hatchlings don't perform labor
+    if (critter.role === 'hatchling') {
+      critter.activity = 'idle';
+      critter.needs.energy = Math.max(0, critter.needs.energy - ENERGY_DRAIN_IDLE_PER_TICK);
+      continue;
+    }
+
+    // 4. Finish any active physical haul trip currently in progress
+    if (critter.haulTask) {
+      executeHaulStep(state, cave, critter, critter.haulTask);
+      critter.needs.energy = Math.max(0, critter.needs.energy - ENERGY_DRAIN_WORK_PER_TICK);
+      continue;
+    }
+
+    // 5. Mission commute (walking to 'SURFACE' before stepping off-map)
+    if (critter.assignment.mode === 'mission') {
+      if (moveCritterToward(cave, critter, 'SURFACE')) {
+        critter.activity = 'on_mission';
+      } else {
+        critter.activity = 'working';
+      }
+      critter.needs.energy = Math.max(0, critter.needs.energy - ENERGY_DRAIN_WORK_PER_TICK);
+      continue;
+    }
+
+    // 6. Assigned chamber / slot work
+    let worked = false;
+    if (critter.assignment.mode === 'chamber' && critter.assignment.targetId) {
+      const targetChamber = cave.chambers[critter.assignment.targetId];
+      if (targetChamber) {
+        worked = stepAssignedChamberWork(
+          state,
+          cave,
+          critter,
+          targetChamber,
+          critter.assignment.slotIndex
+        );
+      } else {
+        critter.assignment = { mode: 'idle', targetId: null, slotIndex: null };
+      }
+    }
+
+    // 7. Idle sweepers (with haul_tend duty enabled) automatically haul loose floor piles, floor eggs, refuel Fire Pits, and supply builds!
+    if (!worked) {
+      const canHaul = critter.jobDuties ? critter.jobDuties.haul_tend !== false : true;
+      const sweepTask = canHaul
+        ? findIdleSweeperHaulTask(state, cave, critter, state.critters)
+        : null;
+      if (sweepTask) {
+        critter.haulTask = sweepTask;
+        executeHaulStep(state, cave, critter, sweepTask);
+        worked = true;
+      } else {
+        critter.activity = 'idle';
+      }
+    }
+
+    const drain = worked ? ENERGY_DRAIN_WORK_PER_TICK : ENERGY_DRAIN_IDLE_PER_TICK;
+    critter.needs.energy = Math.max(0, critter.needs.energy - drain);
+  }
+
+  // Remove dead critters (dropping carried cargo/eggs safely) and check Colony Loss / Game Over
+  if (deadIds.length > 0) {
+    for (const id of deadIds) {
+      const dead = state.critters[id];
+      if (dead) {
+        const cave = state.caves[dead.caveId];
+        const dropCh =
+          cave?.chambers[dead.location.chamberId] ??
+          Object.values(cave?.chambers ?? {}).find((c) => c.excavated);
+        if (dropCh && hasAnyItems(dead.cargo)) {
+          addInventoryInto(dropCh.floorPile, dead.cargo);
+        }
+        if (dead.carryingEggId && state.eggs[dead.carryingEggId] && dropCh) {
+          state.eggs[dead.carryingEggId].chamberId = dropCh.id;
+          state.eggs[dead.carryingEggId].nestedSlotIndex = null;
+        }
+      }
+      delete state.critters[id];
+      if (state.selectedEntity?.type === 'critter' && state.selectedEntity.id === id) {
+        state.selectedEntity = null;
+      }
+    }
+  }
+
+  if (state.phase === 'playing' && Object.keys(state.critters).length === 0) {
+    state.phase = 'gameover';
+    state.speed = 0;
+    addLog(
+      state,
+      'danger',
+      'Silence falls over the cavern... Not a single living critter remains.'
+    );
+  }
+}

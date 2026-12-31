@@ -1,0 +1,689 @@
+import {
+  BASELINE_SURVIVAL_GRUBS,
+  DEFAULT_AUTO_FORAGE_THRESHOLD_DAYS,
+  EMBER_JAR_BONUS_WOOD,
+  FLOOR_EGG_VIABLE_TICKS,
+  GRUB_SPORES_BONUS_GRUBS,
+  HATCHLING_START_SIZE,
+  SHINY_TRINKETS_COPPER,
+  SHINY_TRINKETS_GOLD,
+  STARTER_CHAMBER_POS,
+  SURFACE_POS
+} from '../data/constants';
+import { BASELINE_DAY1_FACTS, FACT_CATALOG, NOTION_CATALOG } from '../data/progression';
+import {
+  ALL_FORAGE_CATEGORIES,
+  Cave,
+  Chamber,
+  CognitiveSparkSource,
+  Critter,
+  CritterSex,
+  Egg,
+  EggLineageImprint,
+  ElementalTag,
+  GameState,
+  GeologicalPocket,
+  IntroLootId,
+  LineageState,
+  LogEntry,
+  LogEntryDetails,
+  TraitKey,
+  WorldState
+} from '../types/state';
+import { distance2D, isInsideMountain, updatePocketVisibility } from './graph';
+import {
+  addItemCount,
+  createChamberSlot,
+  createEmptyInventory,
+  syncCaveStockpiles
+} from './resources';
+import { nextId, nextInt, nextRandom } from './rng';
+import {
+  createDefaultJobDuties,
+  createEmptyDomainExperience,
+  createEmptyEggExposure,
+  createEmptyEquipment
+} from './stats';
+import { createInitialTutorialState, stepTutorialMilestones } from './tutorial';
+
+const CRITTER_NAMES = [
+  'Pip',
+  'Soot',
+  'Nibble',
+  'Bramble',
+  'Pebble',
+  'Skitter',
+  'Flint',
+  'Mote',
+  'Cinder',
+  'Moss',
+  'Tinker',
+  'Crumb',
+  'Grit',
+  'Clover'
+];
+
+const POCKET_NAMES: Record<Exclude<ElementalTag, 'none'>, string[]> = {
+  earth: ['Loam Seam', 'Ochre Geode', 'Root-Bound Cavern', 'Granite Pocket'],
+  water: ['Dripping Grotto', 'Spring Seep', 'Dewstone Hollow', 'Weeping Pool'],
+  fire: ['Brimstone Vent', 'Cinder Fissure', 'Magma-Warmed Pocket', 'Smoldering Vein'],
+  arcane: ['Starlight Crystal', 'Humming Quartz', 'Leyline Geode', 'Whispering Vault']
+};
+
+export function addLog(
+  state: GameState,
+  tone: LogEntry['tone'],
+  text: string,
+  details?: LogEntryDetails
+): void {
+  state.eventLog.unshift({
+    id: nextId(state, 'log'),
+    tick: state.tick,
+    day: state.day,
+    tone,
+    text,
+    ...(details ? { details } : {})
+  });
+  if (state.eventLog.length > 80) {
+    state.eventLog.length = 80;
+  }
+}
+
+export function sparkNotionIfMissing(
+  state: GameState,
+  defId: string,
+  sparkedByCritterId: string | null = null,
+  source: CognitiveSparkSource = 'observation'
+): boolean {
+  const def = NOTION_CATALOG[defId];
+  if (!def) return false;
+  if (!def.isFlawed && def.unlocksFactId && state.progression.facts.includes(def.unlocksFactId)) {
+    return false;
+  }
+  if (def.isFlawed && (state.progression.siftedNotionIds ?? []).includes(defId)) {
+    return false;
+  }
+  if (state.progression.notions.some((n) => n.defId === defId)) return false;
+  if (Object.values(state.progression.activeIdeas).some((idea) => idea.defId === defId)) {
+    return false;
+  }
+
+  state.progression.notions.push({
+    id: nextId(state, 'notion'),
+    defId,
+    sparkedByCritterId,
+    discoveredTick: state.tick,
+    source
+  });
+
+  if (sparkedByCritterId && state.critters[sparkedByCritterId]) {
+    const sparker = state.critters[sparkedByCritterId];
+    sparker.notionsSparked = (sparker.notionsSparked ?? 0) + 1;
+
+    // Rare Prodigy Self-Awakening narrative modal when a savant worker (selfReflection >= 9) sparks a valid Notion
+    if (
+      !def.isFlawed &&
+      sparker.role === 'worker' &&
+      sparker.traits.selfReflection >= 9 &&
+      !state.pendingEvents.some((ev) => ev.prodigyCritterId === sparker.id)
+    ) {
+      state.pendingEvents.push({
+        id: nextId(state, 'event'),
+        tick: state.tick,
+        title: `Savant Awakening: ${sparker.name}'s Vision`,
+        body: `While crystallizing "${def.name}", ${sparker.name} (Reflection ${sparker.traits.selfReflection}) entered a profound meditative trance. Should the tribe recognize ${sparker.name} as a self-awakened Shaman?`,
+        tone: 'discovery',
+        prodigyCritterId: sparker.id,
+        choices: [
+          {
+            id: 'accept_awakening',
+            label: `🪶 Recognize ${sparker.name} as Shaman`,
+            description: 'Promotes directly to Shaman (+1 Reflection, +8 Arcane XP).'
+          },
+          {
+            id: 'decline_awakening',
+            label: '⛏ Keep Working Quietly (+4 Arcane XP)',
+            description: 'Decline immediate ascension and stay a gifted worker.'
+          }
+        ]
+      });
+    }
+  }
+
+  return true;
+}
+
+export function unlockFactIfMissing(state: GameState, factId: string): boolean {
+  if (state.progression.facts.includes(factId)) return false;
+  state.progression.facts.push(factId);
+  state.progression.notions = state.progression.notions.filter(
+    (n) => NOTION_CATALOG[n.defId]?.unlocksFactId !== factId
+  );
+  return true;
+}
+
+export function createDefaultWorldState(): WorldState {
+  return {
+    nodes: {
+      world_home_cave: {
+        id: 'world_home_cave',
+        name: 'Craghollow Peak',
+        type: 'cave',
+        pos: { x: 420, y: 340 },
+        discovered: true,
+        hostility: 0
+      },
+      world_nearby_woods: {
+        id: 'world_nearby_woods',
+        name: 'Bramblewood Fringe',
+        type: 'forest',
+        pos: { x: 280, y: 410 },
+        discovered: true,
+        hostility: 15
+      },
+      world_creek: {
+        id: 'world_creek',
+        name: 'Silver-Moss Run',
+        type: 'river',
+        pos: { x: 350, y: 520 },
+        discovered: false,
+        hostility: 10
+      },
+      world_burned_ruins: {
+        id: 'world_burned_ruins',
+        name: 'Ashen Village Ruins',
+        type: 'ruins',
+        pos: { x: 165, y: 485 },
+        discovered: true,
+        hostility: 45
+      },
+      world_human_hamlet: {
+        id: 'world_human_hamlet',
+        name: 'Oakhaven Stead',
+        type: 'village',
+        pos: { x: 640, y: 490 },
+        discovered: false,
+        hostility: 60
+      },
+      world_watch_castle: {
+        id: 'world_watch_castle',
+        name: 'Highmark Keep',
+        type: 'castle',
+        pos: { x: 860, y: 320 },
+        discovered: false,
+        hostility: 85
+      }
+    }
+  };
+}
+
+export function createTitleGameState(seed = 133742): GameState {
+  return {
+    phase: 'title',
+    rngSeed: seed >>> 0,
+    nextIdCounter: 100,
+    tick: 0,
+    day: 1,
+    speed: 1,
+    activeView: 'cave',
+    activeCaveId: 'cave_main',
+    selectedEntity: null,
+    lineage: {
+      generation: 1,
+      ancestralFacts: [],
+      previousCaveNames: []
+    },
+    tutorial: createInitialTutorialState(true),
+    intro: null,
+    caves: {},
+    critters: {},
+    eggs: {},
+    missions: {},
+    progression: {
+      notions: [],
+      activeIdeas: {},
+      facts: [...BASELINE_DAY1_FACTS],
+      siftedNotionIds: [],
+      tablets: {
+        tablet_1: { found: false, decodedProgress: 0 },
+        tablet_2: { found: false, decodedProgress: 0 },
+        tablet_3: { found: false, decodedProgress: 0 }
+      }
+    },
+    world: createDefaultWorldState(),
+    pendingEvents: [],
+    eventLog: []
+  };
+}
+
+function generateGeologicalPockets(state: GameState): Record<string, GeologicalPocket> {
+  const pockets: Record<string, GeologicalPocket> = {};
+  const placedPositions: Array<{ x: number; y: number }> = [
+    SURFACE_POS,
+    STARTER_CHAMBER_POS
+  ];
+
+  const targetCount = 13;
+  let attempts = 0;
+
+  while (Object.keys(pockets).length < targetCount && attempts < 260) {
+    attempts += 1;
+    const x = nextInt(state, 240, 1080);
+    const y = nextInt(state, 115, 705);
+    const pos = { x, y };
+
+    if (!isInsideMountain(pos, 58)) continue;
+    if (distance2D(STARTER_CHAMBER_POS, pos) < 162) continue;
+    if (placedPositions.some((p) => distance2D(p, pos) < 135)) continue;
+
+    let elementalTag: Exclude<ElementalTag, 'none'>;
+    const roll = nextRandom(state);
+    if (y < 365) {
+      if (roll < 0.48) elementalTag = 'earth';
+      else if (roll < 0.86) elementalTag = 'water';
+      else if (roll < 0.94) elementalTag = 'arcane';
+      else elementalTag = 'fire';
+    } else if (y < 540) {
+      if (roll < 0.32) elementalTag = 'earth';
+      else if (roll < 0.58) elementalTag = 'water';
+      else if (roll < 0.82) elementalTag = 'fire';
+      else elementalTag = 'arcane';
+    } else {
+      if (roll < 0.48) elementalTag = 'fire';
+      else if (roll < 0.86) elementalTag = 'arcane';
+      else if (roll < 0.94) elementalTag = 'earth';
+      else elementalTag = 'water';
+    }
+
+    const names = POCKET_NAMES[elementalTag];
+    const baseName = names[nextInt(state, 0, names.length - 1)];
+    const id = nextId(state, 'pocket');
+    pockets[id] = {
+      id,
+      name: baseName,
+      pos,
+      elementalTag,
+      visibility: 'hidden',
+      richness: nextRandom(state) < 0.3 ? 'rich' : 'standard'
+    };
+    placedPositions.push(pos);
+  }
+
+  return pockets;
+}
+
+export function createCritterEntity(
+  state: GameState,
+  params: {
+    caveId: string;
+    chamberId: string;
+    role: Critter['role'];
+    name?: string;
+    health?: number;
+    scaleColor?: string;
+    size?: number;
+    sex?: CritterSex;
+    sexCycleProgress?: number;
+    isFoundingShaman?: boolean;
+    parentNames?: [string, string] | null;
+  }
+): Critter {
+  const id = nextId(state, 'critter');
+  const usedNames = new Set(Object.values(state.critters).map((c) => c.name));
+  const available = CRITTER_NAMES.filter((n) => !usedNames.has(n));
+  const chosenName =
+    params.name ??
+    (available.length > 0
+      ? available[nextInt(state, 0, available.length - 1)]
+      : `Kobold #${state.nextIdCounter}`);
+
+  const isShaman = params.role === 'shaman';
+  const isHatchling = params.role === 'hatchling';
+  const domainExp = createEmptyDomainExperience();
+  if (isShaman) {
+    domainExp.arcane = 12;
+    domainExp.herbology = 8;
+    domainExp.nursing = 8;
+    domainExp.social = 6;
+  }
+
+  const sex: CritterSex = params.sex ?? (nextRandom(state) < 0.5 ? 'female' : 'male');
+  const sexCycleProgress =
+    params.sexCycleProgress ?? (isHatchling ? 0 : nextInt(state, 15, 55));
+
+  return {
+    id,
+    name: chosenName,
+    caveId: params.caveId,
+    role: params.role,
+    archetype: 'base',
+    sex,
+    sexCycleProgress,
+    fertilized: false,
+    donorId: null,
+    donorSnapshot: null,
+    gestationProgress: 0,
+    postLayCooldownTicks: 0,
+    allowBreeding: true,
+    parentNames: params.parentNames ?? null,
+    isFoundingShaman: params.isFoundingShaman ?? false,
+    apprenticeshipProgress: isShaman ? 100 : 0,
+    notionsSparked: 0,
+    size: params.size ?? (isHatchling ? HATCHLING_START_SIZE : 1.0),
+    scaleColor: params.scaleColor ?? '#89cf88',
+    needs: {
+      hunger: 58,
+      energy: 92,
+      health: params.health ?? 100
+    },
+    traits: {
+      imagination: isShaman ? nextInt(state, 6, 9) : nextInt(state, 3, 7),
+      awareness: nextInt(state, 4, 8),
+      selfReflection: isShaman ? nextInt(state, 6, 9) : nextInt(state, 2, 6),
+      rationality: isShaman ? nextInt(state, 6, 9) : nextInt(state, 3, 7),
+      bravery: isShaman ? nextInt(state, 5, 8) : nextInt(state, 3, 8)
+    },
+    domainExperience: domainExp,
+    witnessedEvents: [],
+    eggExposure: createEmptyEggExposure(),
+    dietExposure: {},
+    preferredFoodTags: [],
+    requiredFoodTags: [],
+    equipment: createEmptyEquipment(),
+    activeBuffs: [],
+    growthProgress: isHatchling ? 0 : 100,
+    carriedRations: [],
+    cargo: createEmptyInventory(),
+    carryingEggId: null,
+    haulTask: null,
+    activity: 'idle',
+    sleepingChamberId: null,
+    sleepingSlotIndex: null,
+    starvingAlerted: false,
+    jobDuties: createDefaultJobDuties(),
+    assignment: {
+      mode: 'idle',
+      targetId: null,
+      slotIndex: null,
+      pinned: false
+    },
+    location: {
+      chamberId: params.chamberId,
+      movingToChamberId: null,
+      pathQueue: [],
+      travelProgress: 0
+    }
+  };
+}
+
+export interface CreateEggOptions {
+  nestedSlotIndex?: number | null;
+  viableTicksRemaining?: number;
+  starterProtected?: boolean;
+  guaranteedSex?: CritterSex | null;
+  lineageImprint?: EggLineageImprint | null;
+  inheritedTraits?: Record<TraitKey, number> | null;
+  inheritedSizeOffset?: number;
+  parentNames?: [string, string] | null;
+}
+
+export function createEggEntity(
+  state: GameState,
+  caveId: string,
+  chamberId: string,
+  options: CreateEggOptions = {}
+): Egg {
+  const id = nextId(state, 'egg');
+  return {
+    id,
+    caveId,
+    chamberId,
+    nestedSlotIndex: options.nestedSlotIndex ?? null,
+    targetNestChamberId: null,
+    targetNestSlotIndex: null,
+    viableTicksRemaining: options.viableTicksRemaining ?? FLOOR_EGG_VIABLE_TICKS,
+    starterProtected: options.starterProtected ?? false,
+    guaranteedSex: options.guaranteedSex ?? null,
+    lineageImprint: options.lineageImprint ?? null,
+    inheritedTraits: options.inheritedTraits ? { ...options.inheritedTraits } : null,
+    inheritedSizeOffset: options.inheritedSizeOffset ?? 0,
+    parentNames: options.parentNames ?? null,
+    progress: 0,
+    exposure: createEmptyEggExposure()
+  };
+}
+
+export interface Day1InitOptions {
+  collectedItems: IntroLootId[];
+  rescuedCritters: number;
+  singeDamage: number;
+  emergencyEscaped: boolean;
+  lineage?: LineageState;
+  retainedAncestralFact?: string | null;
+  enableTutorial?: boolean;
+}
+
+export function initializeDay1CaveState(
+  baseState: GameState,
+  options: Day1InitOptions
+): GameState {
+  const lineage: LineageState = options.lineage
+    ? JSON.parse(JSON.stringify(options.lineage))
+    : JSON.parse(JSON.stringify(baseState.lineage));
+
+  if (
+    options.retainedAncestralFact &&
+    !lineage.ancestralFacts.includes(options.retainedAncestralFact)
+  ) {
+    lineage.ancestralFacts.push(options.retainedAncestralFact);
+  }
+
+  const tutorialEnabled =
+    options.enableTutorial !== undefined
+      ? options.enableTutorial
+      : lineage.generation === 1 && (baseState.tutorial?.enabled ?? true);
+
+  const state: GameState = {
+    ...createTitleGameState(baseState.rngSeed),
+    phase: 'playing',
+    nextIdCounter: baseState.nextIdCounter + 1,
+    tick: 0,
+    day: 1,
+    speed: 0,
+    activeView: 'cave',
+    activeCaveId: 'cave_main',
+    lineage,
+    tutorial: createInitialTutorialState(tutorialEnabled)
+  };
+
+  for (const ancestralFact of lineage.ancestralFacts) {
+    unlockFactIfMissing(state, ancestralFact);
+  }
+
+  const caveId = 'cave_main';
+  const starterChamberId = 'chamber_starter';
+  const starterSlot = createChamberSlot(0, 'makeshift_stash');
+
+  // Baseline Day 1 survival rations & tiny starter stone/clay scraps
+  addItemCount(starterSlot.stored, 'grubs', BASELINE_SURVIVAL_GRUBS);
+  addItemCount(starterSlot.stored, 'stone', 2);
+  addItemCount(starterSlot.stored, 'clay', 1);
+
+  const starterChamber: Chamber = {
+    id: starterChamberId,
+    name: 'Sanctuary Hollow',
+    size: 'small',
+    pos: { ...STARTER_CHAMBER_POS },
+    excavated: true,
+    digProgress: 100,
+    expandingToLarge: false,
+    expandProgress: 0,
+    slots: [starterSlot],
+    component: 'makeshift_stash',
+    workProgress: 0,
+    floorPile: createEmptyInventory(),
+    spoilProgress: 0,
+    env: {
+      heat: 15,
+      light: 25,
+      smoke: 0,
+      materialInfluence: {},
+      elementalTag: 'none'
+    }
+  };
+
+  const romanGen = lineage.generation > 1 ? ` (Gen ${lineage.generation})` : '';
+  const cave: Cave = {
+    id: caveId,
+    name: `Emberhollow Refuge${romanGen}`,
+    worldNodeId: 'world_home_cave',
+    surfacePos: { ...SURFACE_POS },
+    metrics: {
+      visibility: 12,
+      wealth: 0,
+      reputation: 0
+    },
+    stockpiles: createEmptyInventory(),
+    safeStockpiles: createEmptyInventory(),
+    storageUsedBulk: 0,
+    storageCapBulk: 110,
+    forageFilter: [...ALL_FORAGE_CATEGORIES],
+    shamanForageAutoPilot: false,
+    autoForageThresholdDays: DEFAULT_AUTO_FORAGE_THRESHOLD_DAYS,
+    foodReserveDays: 3,
+    breedingEnabled: true,
+    activeModifiers: [],
+    foodLedger: {
+      producedToday: 0,
+      consumedToday: 0,
+      spoiledToday: 0,
+      projectedNetPerDay: 0
+    },
+    chambers: {
+      [starterChamberId]: starterChamber
+    },
+    connections: {
+      conn_entrance: {
+        id: 'conn_entrance',
+        fromId: 'SURFACE',
+        toId: starterChamberId,
+        enhancements: []
+      }
+    },
+    pockets: generateGeologicalPockets(state),
+    guests: []
+  };
+
+  updatePocketVisibility(cave);
+  state.caves[caveId] = cave;
+
+  // Spawn starting Founding Shaman (carrying 1 mandatory egg)
+  const shamanHealth = Math.max(25, 100 - options.singeDamage);
+  const shaman = createCritterEntity(state, {
+    caveId,
+    chamberId: starterChamberId,
+    role: 'shaman',
+    health: shamanHealth,
+    isFoundingShaman: true
+  });
+  state.critters[shaman.id] = shaman;
+  const oppositeOfShaman: CritterSex = shaman.sex === 'male' ? 'female' : 'male';
+
+  // Mandatory starting egg (starterProtected + guaranteed opposite sex of Founding Shaman)
+  const firstEgg = createEggEntity(state, caveId, starterChamberId, {
+    starterProtected: true,
+    guaranteedSex: oppositeOfShaman
+  });
+  state.eggs[firstEgg.id] = firstEgg;
+
+  // Apply rescued critters (from Trapped Adult Critter — guaranteed opposite sex of Founding Shaman)
+  let totalRescued = options.rescuedCritters;
+  for (const item of options.collectedItems) {
+    if (item === 'trapped_critter' && totalRescued === 0) {
+      totalRescued += 1;
+    }
+  }
+
+  for (let i = 0; i < totalRescued; i++) {
+    const worker = createCritterEntity(state, {
+      caveId,
+      chamberId: starterChamberId,
+      role: 'worker',
+      sex: i === 0 ? oppositeOfShaman : undefined
+    });
+    state.critters[worker.id] = worker;
+  }
+
+  // Apply grabbed loot items
+  for (const item of options.collectedItems) {
+    switch (item) {
+      case 'extra_eggs': {
+        const e1 = createEggEntity(state, caveId, starterChamberId, { starterProtected: true });
+        const e2 = createEggEntity(state, caveId, starterChamberId, { starterProtected: true });
+        state.eggs[e1.id] = e1;
+        state.eggs[e2.id] = e2;
+        break;
+      }
+      case 'draconic_tablet': {
+        state.progression.tablets['tablet_1'] = { found: true, decodedProgress: 0 };
+        break;
+      }
+      case 'grub_spores': {
+        addItemCount(starterSlot.stored, 'grubs', GRUB_SPORES_BONUS_GRUBS);
+        unlockFactIfMissing(state, 'grub_farm');
+        break;
+      }
+      case 'ember_jar': {
+        addItemCount(starterSlot.stored, 'wood', EMBER_JAR_BONUS_WOOD);
+        unlockFactIfMissing(state, 'fire_pit');
+        break;
+      }
+      case 'shiny_trinkets': {
+        addItemCount(starterSlot.stored, 'copper', SHINY_TRINKETS_COPPER);
+        addItemCount(starterSlot.stored, 'gold', SHINY_TRINKETS_GOLD);
+        unlockFactIfMissing(state, 'treasure_horde');
+        break;
+      }
+      case 'trapped_critter':
+        break;
+    }
+  }
+
+  // Organic Day 1 opening Notions
+  sparkNotionIfMissing(state, 'hide_the_door', shaman.id);
+  if (!state.progression.facts.includes('grub_farm')) {
+    sparkNotionIfMissing(state, 'foraging_paths', shaman.id);
+  } else {
+    sparkNotionIfMissing(state, 'tall_folk_noise', shaman.id);
+  }
+
+  syncCaveStockpiles(cave, state.critters);
+  state.selectedEntity = { type: 'chamber', id: starterChamberId };
+  stepTutorialMilestones(state);
+
+  if (options.emergencyEscaped) {
+    addLog(
+      state,
+      'warning',
+      `${shaman.name} tumbled singed into the mountain cleft, clutching the sacred egg into cool darkness.`
+    );
+  } else {
+    addLog(
+      state,
+      'good',
+      `${shaman.name} slipped into a quiet mountain hollow as distant smoke faded behind the ridge.`
+    );
+  }
+
+  if (options.retainedAncestralFact) {
+    const factName =
+      FACT_CATALOG[options.retainedAncestralFact]?.name ?? options.retainedAncestralFact;
+    addLog(
+      state,
+      'discovery',
+      `Ancestral Memory (Gen ${lineage.generation}): ${shaman.name} recalls the fallen tribe's secret of ${factName}!`
+    );
+  }
+
+  return state;
+}

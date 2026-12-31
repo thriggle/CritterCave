@@ -1,0 +1,274 @@
+import { TICKS_PER_DAY } from '../data/constants';
+import { INTRO_LOOT_CATALOG } from '../data/introMap';
+import { NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
+import { getShamanContemplationCandidates } from '../sim/jobs';
+import {
+  countCaveBeds,
+  getItemCount,
+  sumFoodCount,
+  sumMaterialCount,
+  sumTreasureCount
+} from '../sim/resources';
+import { Cave, Critter, GameState } from '../types/state';
+
+function isShamanStaffedInWorkshop(cave: Cave, critters: Critter[]): boolean {
+  return critters.some((c) => {
+    if (
+      c.role !== 'shaman' ||
+      c.assignment.mode !== 'chamber' ||
+      !c.assignment.targetId ||
+      c.assignment.slotIndex === null
+    ) {
+      return false;
+    }
+    const slot = cave.chambers[c.assignment.targetId]?.slots[c.assignment.slotIndex];
+    return Boolean(slot && slot.component === 'shaman_workshop' && !slot.buildingComponent);
+  });
+}
+
+export function renderTopLeftHudHtml(state: GameState): string {
+  if (state.phase === 'title') return '';
+
+  if (state.phase === 'intro' && state.intro) {
+    const intro = state.intro;
+    const turnsLeft = Math.max(0, intro.maxTurns - intro.turn);
+    const itemsText =
+      intro.collectedItems.length > 0
+        ? intro.collectedItems.map((id) => INTRO_LOOT_CATALOG[id].shortLabel).join(', ')
+        : 'Sacred Starter Egg (0 slots)';
+    const title =
+      intro.setting === 'fallen_cave'
+        ? `Collapsing Warren Escape • Gen ${state.lineage.generation}`
+        : 'The Burning Village • Tactical Escape';
+
+    return `
+      <div class="hud-title-row">
+        <span class="cave-title">${title}</span>
+        <span class="badge ${turnsLeft <= 2 ? 'badge-danger' : 'badge-neg'}">
+          Turns Left: ${turnsLeft} / ${intro.maxTurns}
+        </span>
+        <span class="badge">
+          Carry Slots: ${intro.usedSlots} / ${intro.carryCapacity}
+        </span>
+        ${
+          intro.rescuedCritters > 0
+            ? `<span class="badge badge-pos">+${intro.rescuedCritters} Rescued Companion</span>`
+            : ''
+        }
+      </div>
+      <div class="small-note" style="margin-bottom:4px;">
+        <strong>Carrying:</strong> ${itemsText}
+      </div>
+      <div class="small-note" style="color:#ffd89c;">
+        ${intro.statusMessage}
+      </div>
+    `;
+  }
+
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return '';
+
+  const critters = Object.values(state.critters).filter(
+    (c) => c.caveId === cave.id && c.needs.health > 0
+  );
+  const starvingCount = critters.filter((c) => c.needs.hunger <= 0).length;
+  const eggCount = Object.values(state.eggs).filter((e) => e.caveId === cave.id).length;
+  const beds = countCaveBeds(cave);
+
+  const totalFood = sumFoodCount(cave.stockpiles);
+  const looseFood = Math.max(0, totalFood - sumFoodCount(cave.safeStockpiles));
+  const netDelta = cave.foodLedger.projectedNetPerDay;
+  const deltaSign = netDelta > 0 ? `+${netDelta.toFixed(1)}` : netDelta.toFixed(1);
+
+  const totalMat = sumMaterialCount(cave.stockpiles);
+  const totalTrs = sumTreasureCount(cave.stockpiles);
+  const grubs = getItemCount(cave.stockpiles, 'grubs');
+  const berries = getItemCount(cave.stockpiles, 'berries');
+  const meat = getItemCount(cave.stockpiles, 'meat');
+  const sweetroot = getItemCount(cave.stockpiles, 'sweetroot');
+  const stone = getItemCount(cave.stockpiles, 'stone');
+  const wood = getItemCount(cave.stockpiles, 'wood');
+  const clay = getItemCount(cave.stockpiles, 'clay');
+  const vines = getItemCount(cave.stockpiles, 'vines');
+  const copper = getItemCount(cave.stockpiles, 'copper');
+  const gold = getItemCount(cave.stockpiles, 'gold');
+
+  const workshopStaffed = isShamanStaffedInWorkshop(cave, critters);
+  const activeIdeas = Object.values(state.progression.activeIdeas);
+  let ponderingBadgeHtml = '';
+
+  if (activeIdeas.length > 0) {
+    const leadIdea = [...activeIdeas].sort((a, b) => b.progress - a.progress)[0];
+    const ideaDef = NOTION_CATALOG[leadIdea.defId];
+    const req = Math.max(1, leadIdea.requiredProgress || ideaDef?.ponderTicks || 100);
+    const ideaPct = Math.min(100, Math.floor((leadIdea.progress / req) * 100));
+    const isProgressing = workshopStaffed || leadIdea.progress > 0;
+    const extraCount = activeIdeas.length > 1 ? ` +${activeIdeas.length - 1}` : '';
+    ponderingBadgeHtml = `
+      <span
+        class="badge ${workshopStaffed ? 'badge-pos' : 'badge-neg'}"
+        data-action="toggle-modal"
+        data-modal="mind"
+        style="cursor:pointer;"
+        title="${
+          workshopStaffed
+            ? "Shaman is actively pondering in the Workshop (click to open Shaman's Mind)"
+            : "Staff a Shaman in a Shaman's Workshop to advance this Idea"
+        }"
+      >
+        🧠 ${isProgressing ? 'Pondering' : 'Idea Queued'}: ${ideaDef?.name ?? leadIdea.defId} (${ideaPct}%)${extraCount}
+      </span>
+    `;
+  } else {
+    const activeTabletId =
+      (state.progression as { activeTabletId?: string | null }).activeTabletId ?? null;
+    const decodingEntry = Object.entries(state.progression.tablets).find(([tid, t]) => {
+      if (!t.found || t.decodedProgress >= 100) return false;
+      const tDef = TABLET_CATALOG[tid];
+      if (tDef && state.progression.facts.includes(tDef.unlocksFactId)) return false;
+      return tid === activeTabletId || t.decodedProgress > 0;
+    });
+    if (decodingEntry) {
+      const [tid, tState] = decodingEntry;
+      const tDef = TABLET_CATALOG[tid];
+      const pct = Math.min(100, Math.floor(tState.decodedProgress));
+      ponderingBadgeHtml = `
+        <span
+          class="badge ${workshopStaffed ? 'badge-pos' : 'badge-neg'}"
+          data-action="toggle-modal"
+          data-modal="mind"
+          style="cursor:pointer;"
+          title="Click to open Shaman's Mind"
+        >
+          📜 Decoding: ${tDef?.name ?? tid} (${pct}%)
+        </span>
+      `;
+    } else {
+      const contemplation = getShamanContemplationCandidates(state, 3);
+      if (contemplation) {
+        const count = contemplation.candidates.length;
+        ponderingBadgeHtml = `
+          <button
+            data-action="open-shaman-contemplation"
+            class="btn-primary"
+            style="padding:2px 9px;font-size:11.5px;box-shadow:0 0 12px rgba(240,190,99,0.42);"
+            title="Your Shaman has candidate Notions ready to ponder in the Workshop — click to choose!"
+          >
+            💭 ${contemplation.shamanName}: ${count} Notion${count === 1 ? '' : 's'} Ready — Choose
+          </button>
+        `;
+      }
+    }
+  }
+
+  const reserveDays = cave.foodReserveDays ?? 0;
+  const reserveLabel = reserveDays >= 25 ? '25d+' : `${reserveDays.toFixed(1)}d`;
+
+  return `
+    <div class="hud-title-row">
+      <span class="cave-title">${cave.name}</span>
+      <span class="badge ${netDelta >= 0 ? 'badge-pos' : 'badge-neg'}" title="Remaining food reserve at current colony consumption: ${reserveLabel}">
+        Food ${deltaSign}/d • ${reserveLabel} left
+      </span>
+      ${ponderingBadgeHtml}
+      ${
+        looseFood > 0
+          ? `<span class="badge badge-neg" title="Unstored floor food slowly spoils!">${looseFood} Unstored Food</span>`
+          : ''
+      }
+      ${
+        starvingCount > 0
+          ? `<span class="badge badge-danger">⚠ ${starvingCount} Starving!</span>`
+          : ''
+      }
+    </div>
+    <div class="hud-stats-grid">
+      <div class="stat-chip" title="Grubs: ${grubs} | Berries: ${berries} | Meat: ${meat} | Sweetroot: ${sweetroot}">
+        <span class="stat-label">Food:</span>
+        <span class="stat-val">${totalFood}</span>
+        <span class="muted">(${grubs}g ${berries}b ${meat}m${sweetroot > 0 ? ` ${sweetroot}h` : ''})</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Pop / Beds:</span>
+        <span class="stat-val">${critters.length} / ${beds}</span>
+        <span class="muted">(${eggCount} Eggs)</span>
+      </div>
+      <div class="stat-chip" title="Bulk storage used across all Caches, Stashes, Hordes, and Armories">
+        <span class="stat-label">Bulk:</span>
+        <span class="stat-val">${Math.floor(cave.storageUsedBulk)} / ${cave.storageCapBulk}</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Materials:</span>
+        <span class="stat-val">${totalMat}</span>
+        <span class="muted">(Stn ${stone} • Wd ${wood} • Cly ${clay}${vines > 0 ? ` • Vin ${vines}` : ''})</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Treasure:</span>
+        <span class="stat-val">${totalTrs}</span>
+        <span class="muted">(Cu ${copper} • Au ${gold})</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Vis:</span>
+        <span class="stat-val">${cave.metrics.visibility}</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Wealth:</span>
+        <span class="stat-val">${cave.metrics.wealth}</span>
+      </div>
+      <div class="stat-chip">
+        <span class="stat-label">Rep:</span>
+        <span class="stat-val">${cave.metrics.reputation}</span>
+      </div>
+    </div>
+  `;
+}
+
+export function renderTopRightHudHtml(
+  state: GameState,
+  lastAutosaveLabel: string
+): string {
+  if (state.phase === 'title') return '';
+
+  if (state.phase === 'intro') {
+    return `
+      <div class="control-row">
+        <button data-action="intro-emergency-exit" class="btn-danger" title="Scramble out immediately (drops 1 item & singes health)">
+          Scramble Escape Now
+        </button>
+        <button data-action="export-save">Export .json</button>
+        <button data-action="import-save">Import .json</button>
+        <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge (F9)</button>
+      </div>
+    `;
+  }
+
+  const dayTick = state.tick % TICKS_PER_DAY;
+  const dayPct = Math.floor((dayTick / TICKS_PER_DAY) * 100);
+  const tipsOn = state.tutorial?.enabled ?? false;
+
+  return `
+    <div class="control-row">
+      <span class="badge ${state.speed === 0 ? 'badge-neg' : ''}" title="1 Day = 1200 ticks (${dayPct}% through Day ${state.day})">
+        Day ${state.day} (${dayPct}%)${state.speed === 0 ? ' • PAUSED' : ''}
+      </span>
+      <button data-action="set-speed" data-speed="0" class="${state.speed === 0 ? 'btn-active' : ''}">⏸</button>
+      <button data-action="set-speed" data-speed="1" class="${state.speed === 1 ? 'btn-active' : ''}">1x</button>
+      <button data-action="set-speed" data-speed="2" class="${state.speed === 2 ? 'btn-active' : ''}">2x</button>
+      <button data-action="toggle-view" class="btn-teal">
+        ${state.activeView === 'cave' ? '🗺 World Map' : '⛰ Cave View'}
+      </button>
+      <button data-action="fit-camera" title="Re-center camera">⌖</button>
+      <button
+        data-action="toggle-tutorial"
+        class="${tipsOn ? 'btn-active' : ''}"
+        title="Toggle guided tutorial milestone prompts"
+      >📖 Tips</button>
+      <button data-action="toggle-devtools" title="Toggle Critter Forge Developer Toolkit (F9)">🛠 Forge (F9)</button>
+    </div>
+    <div class="control-row">
+      <span class="small-note">Autosave: ${lastAutosaveLabel}</span>
+      <button data-action="export-save">Export Save</button>
+      <button data-action="import-save">Import Save</button>
+    </div>
+  `;
+}

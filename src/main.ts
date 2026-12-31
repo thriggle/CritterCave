@@ -1,0 +1,1202 @@
+import './styles.css';
+
+import {
+  AUTOSAVE_INTERVAL_MS,
+  DEFAULT_INTRO_CARRY_CAPACITY,
+  TICKS_PER_SECOND_1X,
+  TICKS_PER_SECOND_2X,
+  WORLD_HEIGHT,
+  WORLD_WIDTH
+} from './data/constants';
+import { INTRO_LOOT_CATALOG } from './data/introMap';
+import { DevToolkitController, initDevToolkit } from './devtools/studio';
+import {
+  downloadSaveFile,
+  importSave,
+  loadAutosave,
+  saveAutosave
+} from './persistence/saveLoad';
+import { CanvasHost } from './render/canvasHost';
+import {
+  DigInteractionTool,
+  hitTestCaveScene,
+  renderCaveScene
+} from './render/caveRenderer';
+import { hitTestIntroNode, renderIntroScene } from './render/introRenderer';
+import { hitTestWorldNode, renderWorldScene } from './render/worldRenderer';
+import {
+  resolveProdigyAwakeningChoice,
+  toggleCaveBreeding,
+  toggleCritterBreeding
+} from './sim/breeding';
+import { stepSimulation } from './sim/engine';
+import { createTitleGameState } from './sim/factory';
+import { Point2D } from './sim/graph';
+import { queueEggHaulToNest, toggleEggNestAutoGather } from './sim/incubation';
+import {
+  beginIntroMove,
+  canMoveIntroNode,
+  completeIntroToDay1,
+  performIntroGrab,
+  startBurningVillageIntro,
+  startFallenCaveEscapeIntro,
+  startQuickStartDay1,
+  stepIntroTravel
+} from './sim/intro';
+import {
+  selectShamanContemplationNotion,
+  setCaveAutoForageThreshold,
+  toggleCritterJobDuty
+} from './sim/jobs';
+import {
+  assignCritterToTarget,
+  cancelOrDismantleSlot,
+  cancelSlotEquipmentCraft,
+  connectExistingChambers,
+  equipItemOnCritter,
+  installConnectionEnhancement,
+  planFreeformChamberDig,
+  planPocketChamberDig,
+  queueSlotComponentBuild,
+  queueSlotEquipmentCraft,
+  startExpandChamberToLarge,
+  toggleFirePitLit,
+  toggleSlotAllowedCategory,
+  unequipSlotOnCritter
+} from './sim/logistics';
+import {
+  dispatchSurfaceForage,
+  resolveMissionChoice,
+  toggleCaveForageCategory,
+  toggleShamanForageAutoPilot
+} from './sim/missions';
+import { promoteNotionToIdea, startTabletDecoding } from './sim/progression';
+import { isMentallyGifted } from './sim/stats';
+import {
+  dismissActiveTutorialPrompt,
+  ensureTutorialState,
+  setTutorialEnabled,
+  stepTutorialMilestones
+} from './sim/tutorial';
+import {
+  ComponentType,
+  Critter,
+  CritterEquipment,
+  EnhancementType,
+  ForageCategoryTag,
+  GameState,
+  IntroLootId,
+  ItemCategory,
+  JobDuty,
+  SelectableEntityType,
+  TutorialPrimaryAction
+} from './types/state';
+import { renderBackdropModalHtml } from './ui/eventModal';
+import { renderTopLeftHudHtml, renderTopRightHudHtml } from './ui/hud';
+import { renderInspectorHtml } from './ui/inspector';
+import {
+  ActiveBottomModal,
+  renderBottomBarHtml,
+  renderSystemModalHtml
+} from './ui/panels';
+
+class CritterCaveApp {
+  private state: GameState = createTitleGameState(Date.now() >>> 0);
+  private host: CanvasHost;
+  private devToolkit: DevToolkitController;
+
+  private digTool: DigInteractionTool = {
+    mode: 'none',
+    originChamberId: null,
+    digSize: 'small'
+  };
+  private activeModal: ActiveBottomModal = 'none';
+  private selectedLogId: string | null = null;
+  private quickStartOpen = false;
+  private contemplationOpen = false;
+  private draftSelection: IntroLootId[] = ['grub_spores', 'ember_jar'];
+  private lastActionError: string | null = null;
+  private lastAutosaveLabel = 'not yet';
+
+  private accumulatorSec = 0;
+  private lastFrameMs = performance.now();
+  private lastAutosaveMs = performance.now();
+  private isPointerDownInUi = false;
+
+  // Cached HTML strings so DOM updates only happen when content actually changes
+  private htmlCache: Record<string, string> = {};
+
+  private elTopLeft = document.getElementById('hud-top-left')!;
+  private elTopRight = document.getElementById('hud-top-right')!;
+  private elInspector = document.getElementById('inspector-drawer')!;
+  private elBottomBar = document.getElementById('hud-bottom-bar')!;
+  private elSystemModal = document.getElementById('system-panel-modal')!;
+  private elBackdrop = document.getElementById('event-modal-backdrop')!;
+  private fileInput: HTMLInputElement;
+
+  constructor() {
+    const canvas = document.getElementById('world-canvas') as HTMLCanvasElement;
+    this.host = new CanvasHost(canvas, {
+      onWorldClick: (worldPos) => this.handleCanvasClick(worldPos),
+      onWorldHover: () => {},
+      onRightClick: () => {
+        this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        this.syncDom(true);
+      }
+    });
+
+    this.devToolkit = initDevToolkit({
+      getState: () => this.state,
+      setState: (next: GameState) => {
+        this.state = next;
+        this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        this.syncDom(true);
+      },
+      notifyStateChanged: () => {
+        this.syncDom(true);
+      }
+    });
+
+    this.fileInput = document.createElement('input');
+    this.fileInput.type = 'file';
+    this.fileInput.accept = '.json,application/json';
+    this.fileInput.style.display = 'none';
+    document.body.appendChild(this.fileInput);
+
+    this.fileInput.addEventListener('change', () => this.handleFileImport());
+    this.bindUiDelegation();
+    this.syncDom(true);
+    requestAnimationFrame(this.loop);
+  }
+
+  private bindUiDelegation(): void {
+    const overlay = document.getElementById('ui-overlay')!;
+
+    overlay.addEventListener('mousedown', () => {
+      this.isPointerDownInUi = true;
+    });
+    window.addEventListener('mouseup', () => {
+      if (this.isPointerDownInUi) {
+        this.isPointerDownInUi = false;
+        this.syncDom(false);
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'F9') {
+        if (!e.defaultPrevented) {
+          e.preventDefault();
+          this.devToolkit.toggle();
+        }
+        return;
+      }
+
+      const targetEl = e.target as HTMLElement | null;
+      const isEditableTarget = Boolean(
+        targetEl &&
+          (targetEl.tagName === 'INPUT' ||
+            targetEl.tagName === 'TEXTAREA' ||
+            targetEl.tagName === 'SELECT' ||
+            targetEl.isContentEditable)
+      );
+      if (isEditableTarget) return;
+
+      if (e.key === 'Escape') {
+        if (this.devToolkit.isOpen()) {
+          this.devToolkit.close();
+          return;
+        }
+        if (this.digTool.mode !== 'none') {
+          this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        } else if (this.state.tutorial?.activePrompt) {
+          dismissActiveTutorialPrompt(this.state);
+        } else if (this.contemplationOpen) {
+          this.contemplationOpen = false;
+        } else if (this.activeModal !== 'none') {
+          this.activeModal = 'none';
+        }
+        this.syncDom(true);
+      } else if (e.key === ' ' && this.state.phase === 'playing') {
+        e.preventDefault();
+        this.state.speed = this.state.speed === 0 ? 1 : 0;
+        this.syncDom(true);
+      }
+    });
+
+    overlay.addEventListener('click', (e) => {
+      const target = (e.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
+      if (!target) return;
+      const action = target.dataset.action;
+      if (!action) return;
+
+      this.lastActionError = null;
+      this.dispatchUiAction(action, target.dataset);
+      this.syncDom(true);
+    });
+  }
+
+  private dispatchUiAction(action: string, data: DOMStringMap): void {
+    switch (action) {
+      case 'toggle-devtools': {
+        this.devToolkit.toggle();
+        break;
+      }
+      case 'start-intro': {
+        this.state = startBurningVillageIntro(this.state);
+        this.host.fitWorld(1120, 720);
+        break;
+      }
+      case 'open-quickstart': {
+        this.quickStartOpen = true;
+        break;
+      }
+      case 'close-quickstart': {
+        this.quickStartOpen = false;
+        break;
+      }
+      case 'toggle-draft-item': {
+        const id = data.lootId as IntroLootId;
+        if (!id) break;
+        if (this.draftSelection.includes(id)) {
+          this.draftSelection = this.draftSelection.filter((x) => x !== id);
+        } else {
+          const currentSlots = this.draftSelection.reduce(
+            (s, x) => s + INTRO_LOOT_CATALOG[x].slotCost,
+            0
+          );
+          if (currentSlots + INTRO_LOOT_CATALOG[id].slotCost <= DEFAULT_INTRO_CARRY_CAPACITY) {
+            this.draftSelection = [...this.draftSelection, id];
+          }
+        }
+        break;
+      }
+      case 'confirm-quickstart': {
+        const res = startQuickStartDay1(this.state, this.draftSelection);
+        if (res.ok) {
+          this.state = res.state;
+          this.quickStartOpen = false;
+          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.triggerAutosave();
+        } else {
+          this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'resume-autosave': {
+        const res = loadAutosave();
+        if (res.ok) {
+          this.state = res.saveFile.state;
+          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        } else {
+          alert(`Could not load autosave: ${res.error}`);
+        }
+        break;
+      }
+      case 'fallen-cave-escape': {
+        this.state = startFallenCaveEscapeIntro(this.state);
+        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        break;
+      }
+      case 'return-title': {
+        this.state = createTitleGameState(Date.now() >>> 0);
+        this.quickStartOpen = false;
+        break;
+      }
+      case 'intro-move': {
+        if (data.nodeId) {
+          const prevPhase = this.state.phase;
+          this.state = beginIntroMove(this.state, data.nodeId);
+          if (prevPhase === 'intro' && this.state.phase === 'playing') {
+            this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+            this.triggerAutosave();
+          }
+        }
+        break;
+      }
+      case 'intro-grab': {
+        const prevPhase = this.state.phase;
+        this.state = performIntroGrab(this.state);
+        if (prevPhase === 'intro' && this.state.phase === 'playing') {
+          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.triggerAutosave();
+        }
+        break;
+      }
+      case 'intro-emergency-exit': {
+        this.state = completeIntroToDay1(this.state, true);
+        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        this.triggerAutosave();
+        break;
+      }
+      case 'set-speed': {
+        const spd = Number(data.speed);
+        if (spd === 0 || spd === 1 || spd === 2) {
+          this.state.speed = spd;
+        }
+        break;
+      }
+      case 'toggle-view': {
+        this.state.activeView = this.state.activeView === 'cave' ? 'world' : 'cave';
+        this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        break;
+      }
+      case 'fit-camera': {
+        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        break;
+      }
+      case 'export-save': {
+        downloadSaveFile(this.state);
+        break;
+      }
+      case 'import-save': {
+        this.fileInput.value = '';
+        this.fileInput.click();
+        break;
+      }
+      case 'toggle-modal': {
+        const targetModal = (data.modal ?? 'none') as ActiveBottomModal;
+        this.activeModal = this.activeModal === targetModal ? 'none' : targetModal;
+        if (this.activeModal !== 'log') {
+          this.selectedLogId = null;
+        }
+        break;
+      }
+      case 'open-latest-log': {
+        this.activeModal = 'log';
+        this.selectedLogId = data.logId ?? this.state.eventLog[0]?.id ?? null;
+        break;
+      }
+      case 'select-log-entry': {
+        if (data.logId) {
+          this.selectedLogId = this.selectedLogId === data.logId ? null : data.logId;
+        }
+        break;
+      }
+      case 'focus-log-entity': {
+        const eType = data.entityType as SelectableEntityType | undefined;
+        const eId = data.entityId;
+        if (eType && eId) {
+          this.state.activeView = eType === 'worldNode' ? 'world' : 'cave';
+          this.state.selectedEntity = { type: eType, id: eId };
+          this.activeModal = 'none';
+          this.selectedLogId = null;
+        }
+        break;
+      }
+      case 'ponder-notion': {
+        if (data.notionId) {
+          const res = promoteNotionToIdea(this.state, data.notionId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'open-shaman-contemplation': {
+        this.contemplationOpen = true;
+        break;
+      }
+      case 'close-shaman-contemplation': {
+        this.contemplationOpen = false;
+        break;
+      }
+      case 'open-mind-from-contemplation': {
+        this.contemplationOpen = false;
+        this.activeModal = 'mind';
+        break;
+      }
+      case 'pick-contemplated-notion': {
+        if (data.notionId) {
+          const res = selectShamanContemplationNotion(this.state, data.notionId);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            this.contemplationOpen = false;
+          }
+        }
+        break;
+      }
+      case 'toggle-critter-duty': {
+        if (data.critterId && data.duty) {
+          toggleCritterJobDuty(this.state, data.critterId, data.duty as JobDuty);
+        }
+        break;
+      }
+      case 'set-autoforage-threshold': {
+        if (data.thresholdDays !== undefined) {
+          setCaveAutoForageThreshold(this.state, Number(data.thresholdDays));
+        }
+        break;
+      }
+      case 'dismiss-tutorial': {
+        dismissActiveTutorialPrompt(this.state);
+        break;
+      }
+      case 'disable-tutorial': {
+        setTutorialEnabled(this.state, false);
+        break;
+      }
+      case 'toggle-tutorial': {
+        const tut = ensureTutorialState(this.state);
+        setTutorialEnabled(this.state, !tut.enabled);
+        if (tut.enabled) {
+          stepTutorialMilestones(this.state);
+        }
+        break;
+      }
+      case 'tutorial-primary-action': {
+        const kind = data.primaryAction as TutorialPrimaryAction | undefined;
+        const targetId = data.targetId || 'chamber_starter';
+        dismissActiveTutorialPrompt(this.state);
+        this.state.activeView = 'cave';
+
+        switch (kind) {
+          case 'start_first_dig': {
+            this.state.selectedEntity = { type: 'chamber', id: targetId };
+            this.digTool = {
+              mode: 'freeform_dig',
+              originChamberId: targetId,
+              digSize: 'small'
+            };
+            break;
+          }
+          case 'focus_surface_forage': {
+            this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+            this.state.selectedEntity = { type: 'surface', id: 'SURFACE' };
+            break;
+          }
+          case 'focus_empty_chamber_build':
+          case 'focus_egg_nest': {
+            this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+            this.state.selectedEntity = { type: 'chamber', id: targetId };
+            break;
+          }
+          case 'open_shamans_mind': {
+            this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+            this.activeModal = 'mind';
+            break;
+          }
+        }
+        break;
+      }
+      case 'decode-tablet': {
+        if (data.tabletId) {
+          const res = startTabletDecoding(this.state, data.tabletId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'move-egg-here': {
+        if (data.chamberId) {
+          const cave = this.state.caves[this.state.activeCaveId];
+          if (cave) {
+            const candidate = Object.values(this.state.eggs).find(
+              (e) => e.caveId === cave.id && e.nestedSlotIndex === null
+            );
+            if (!candidate) {
+              this.lastActionError = 'No loose floor eggs available to haul into this Egg Nest.';
+            } else {
+              const res = queueEggHaulToNest(this.state, candidate.id, data.chamberId);
+              if (!res.ok) this.lastActionError = res.error;
+            }
+          }
+        }
+        break;
+      }
+      case 'toggle-nest-autogather': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          toggleEggNestAutoGather(this.state, chamberId, slotIndex);
+        }
+        break;
+      }
+      case 'toggle-cave-breeding': {
+        const res = toggleCaveBreeding(this.state);
+        if (!res.ok) this.lastActionError = res.error;
+        break;
+      }
+      case 'toggle-critter-breeding': {
+        if (data.critterId) {
+          const res = toggleCritterBreeding(this.state, data.critterId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'assign-workshop-apprentice': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          const livingShamans = Object.values(this.state.critters).filter(
+            (c) =>
+              c.caveId === this.state.activeCaveId &&
+              c.needs.health > 0 &&
+              c.role === 'shaman'
+          );
+          const workers = Object.values(this.state.critters).filter(
+            (c) =>
+              c.caveId === this.state.activeCaveId &&
+              c.needs.health > 0 &&
+              c.role === 'worker' &&
+              c.assignment.mode !== 'mission' &&
+              !(
+                c.assignment.mode === 'chamber' &&
+                c.assignment.targetId === chamberId &&
+                c.assignment.slotIndex === slotIndex
+              )
+          );
+          const eligible =
+            livingShamans.length === 0
+              ? [...workers].sort(
+                  (a, b) => isMentallyGifted(b).mentalSum - isMentallyGifted(a).mentalSum
+                )
+              : workers.filter((w) => isMentallyGifted(w).gifted);
+
+          const picked = eligible.find((c) => c.assignment.mode === 'idle') ?? eligible[0];
+          if (!picked) {
+            this.lastActionError =
+              livingShamans.length === 0
+                ? 'No surviving adult worker available to self-awaken.'
+                : 'No Mentally Gifted worker available (needs mental trait sum ≥ 26, savant trait ≥ 9, or Arcane ≥ 30 with sum ≥ 22).';
+          } else {
+            const res = assignCritterToTarget(
+              this.state,
+              picked.id,
+              'chamber',
+              chamberId,
+              slotIndex
+            );
+            if (!res.ok) this.lastActionError = res.error;
+          }
+        }
+        break;
+      }
+      case 'select-starter-chamber': {
+        const cave = this.state.caves[this.state.activeCaveId];
+        const firstId = Object.keys(cave?.chambers ?? {})[0];
+        if (firstId) {
+          this.state.selectedEntity = { type: 'chamber', id: firstId };
+        }
+        break;
+      }
+      case 'focus-critter': {
+        if (data.critterId) {
+          this.state.selectedEntity = { type: 'critter', id: data.critterId };
+          this.activeModal = 'none';
+        }
+        break;
+      }
+      case 'dispatch-forage': {
+        const res = dispatchSurfaceForage(this.state, data.critterId);
+        if (!res.ok) this.lastActionError = res.error;
+        break;
+      }
+      case 'start-freeform-dig': {
+        if (data.chamberId) {
+          this.digTool = {
+            mode: 'freeform_dig',
+            originChamberId: data.chamberId,
+            digSize: 'small'
+          };
+        }
+        break;
+      }
+      case 'set-dig-size': {
+        if (
+          data.digSize === 'small' ||
+          (data.digSize === 'large' && this.state.progression.facts.includes('large_chambers'))
+        ) {
+          this.digTool = {
+            ...this.digTool,
+            digSize: data.digSize
+          };
+        }
+        break;
+      }
+      case 'start-cross-tunnel': {
+        if (data.chamberId) {
+          this.digTool = {
+            mode: 'cross_tunnel',
+            originChamberId: data.chamberId,
+            digSize: 'small'
+          };
+        }
+        break;
+      }
+      case 'cancel-dig-tool': {
+        this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        break;
+      }
+      case 'dig-pocket': {
+        if (data.pocketId) {
+          const res = planPocketChamberDig(this.state, data.pocketId);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            this.autoAssignOneIdleWorker(res.chamberId, null);
+          }
+        }
+        break;
+      }
+      case 'expand-large': {
+        if (data.chamberId) {
+          const res = startExpandChamberToLarge(this.state, data.chamberId);
+          if (!res.ok) this.lastActionError = res.error;
+          else this.autoAssignOneIdleWorker(data.chamberId, null);
+        }
+        break;
+      }
+      case 'build-component': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        const comp = data.component as ComponentType;
+        if (chamberId && !Number.isNaN(slotIndex) && comp) {
+          const res = queueSlotComponentBuild(this.state, chamberId, slotIndex, comp);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            this.autoAssignOneIdleWorker(chamberId, slotIndex);
+          }
+        }
+        break;
+      }
+      case 'dismantle-slot': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          const res = cancelOrDismantleSlot(this.state, chamberId, slotIndex);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'toggle-fire-pit': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          toggleFirePitLit(this.state, chamberId, slotIndex);
+        }
+        break;
+      }
+      case 'toggle-slot-category': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        const category = data.category as ItemCategory;
+        if (chamberId && !Number.isNaN(slotIndex) && category) {
+          toggleSlotAllowedCategory(this.state, chamberId, slotIndex, category);
+        }
+        break;
+      }
+      case 'toggle-forage-category': {
+        const cat = data.forageCat as ForageCategoryTag;
+        if (cat) toggleCaveForageCategory(this.state, cat);
+        break;
+      }
+      case 'toggle-shaman-autopilot': {
+        toggleShamanForageAutoPilot(this.state);
+        break;
+      }
+      case 'equip-critter-item': {
+        if (data.critterId && data.itemId) {
+          const res = equipItemOnCritter(this.state, data.critterId, data.itemId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'unequip-critter-slot': {
+        if (data.critterId && data.equipSlot) {
+          const res = unequipSlotOnCritter(
+            this.state,
+            data.critterId,
+            data.equipSlot as keyof CritterEquipment
+          );
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'craft-slot-item': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        const itemId = data.itemId;
+        if (chamberId && !Number.isNaN(slotIndex) && itemId) {
+          const res = queueSlotEquipmentCraft(this.state, chamberId, slotIndex, itemId, 1);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            const cave = this.state.caves[this.state.activeCaveId];
+            const slot = cave?.chambers[chamberId]?.slots[slotIndex];
+            const alreadyStaffed = Object.values(this.state.critters).some(
+              (c) =>
+                c.needs.health > 0 &&
+                c.assignment.mode === 'chamber' &&
+                c.assignment.targetId === chamberId &&
+                c.assignment.slotIndex === slotIndex
+            );
+            if (!alreadyStaffed && slot?.component === 'shaman_workshop') {
+              const shamanPick = this.pickAssignableShamanForWorkshop(chamberId, slotIndex);
+              if (shamanPick.ok) {
+                assignCritterToTarget(
+                  this.state,
+                  shamanPick.critter.id,
+                  'chamber',
+                  chamberId,
+                  slotIndex
+                );
+              }
+            } else if (!alreadyStaffed) {
+              this.autoAssignOneIdleWorker(chamberId, slotIndex);
+            }
+          }
+        }
+        break;
+      }
+      case 'cancel-slot-craft': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          const res = cancelSlotEquipmentCraft(this.state, chamberId, slotIndex);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'install-connection-enhancement': {
+        if (data.connectionId && data.enhancement) {
+          const res = installConnectionEnhancement(
+            this.state,
+            data.connectionId,
+            data.enhancement as EnhancementType
+          );
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'assign-chamber-worker': {
+        if (data.chamberId) {
+          const picked = this.pickAssignableAdult(data.chamberId, null);
+          if (!picked) {
+            this.lastActionError = 'No unassigned or available adult critter.';
+          } else {
+            const res = assignCritterToTarget(
+              this.state,
+              picked.id,
+              'chamber',
+              data.chamberId,
+              null
+            );
+            if (!res.ok) this.lastActionError = res.error;
+          }
+        }
+        break;
+      }
+      case 'unassign-chamber-worker': {
+        if (data.chamberId) {
+          const worker = Object.values(this.state.critters).find(
+            (c) =>
+              c.assignment.mode === 'chamber' && c.assignment.targetId === data.chamberId
+          );
+          if (worker) {
+            assignCritterToTarget(this.state, worker.id, 'idle');
+          }
+        }
+        break;
+      }
+      case 'assign-slot-worker': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          const cave = this.state.caves[this.state.activeCaveId];
+          const slot = cave?.chambers[chamberId]?.slots[slotIndex];
+
+          if (slot && slot.component === 'shaman_workshop' && !slot.buildingComponent) {
+            const shamanPick = this.pickAssignableShamanForWorkshop(chamberId, slotIndex);
+            if (!shamanPick.ok) {
+              this.lastActionError = shamanPick.error;
+            } else {
+              const res = assignCritterToTarget(
+                this.state,
+                shamanPick.critter.id,
+                'chamber',
+                chamberId,
+                slotIndex
+              );
+              if (!res.ok) this.lastActionError = res.error;
+            }
+          } else {
+            const picked = this.pickAssignableAdult(chamberId, slotIndex);
+            if (!picked) {
+              this.lastActionError = 'No other available adult critter to assign.';
+            } else {
+              const res = assignCritterToTarget(
+                this.state,
+                picked.id,
+                'chamber',
+                chamberId,
+                slotIndex
+              );
+              if (!res.ok) this.lastActionError = res.error;
+            }
+          }
+        }
+        break;
+      }
+      case 'unassign-slot-worker': {
+        const chamberId = data.chamberId;
+        const slotIndex = Number(data.slotIndex);
+        if (chamberId && !Number.isNaN(slotIndex)) {
+          const worker = Object.values(this.state.critters).find(
+            (c) =>
+              c.assignment.mode === 'chamber' &&
+              c.assignment.targetId === chamberId &&
+              c.assignment.slotIndex === slotIndex
+          );
+          if (worker) {
+            assignCritterToTarget(this.state, worker.id, 'idle');
+          }
+        }
+        break;
+      }
+      case 'set-critter-idle': {
+        if (data.critterId) {
+          const res = assignCritterToTarget(this.state, data.critterId, 'idle');
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'resolve-event': {
+        const frontEvent = this.state.pendingEvents[0];
+        if (data.missionId) {
+          resolveMissionChoice(this.state, data.missionId, data.choiceId ?? 'engage');
+        } else if (frontEvent?.prodigyCritterId) {
+          resolveProdigyAwakeningChoice(
+            this.state,
+            frontEvent.prodigyCritterId,
+            data.choiceId ?? 'accept_awakening'
+          );
+        } else {
+          this.state.pendingEvents.shift();
+        }
+        break;
+      }
+    }
+  }
+
+  private pickAssignableShamanForWorkshop(
+    chamberId: string,
+    slotIndex: number
+  ): { ok: true; critter: Critter } | { ok: false; error: string } {
+    const livingShamans = Object.values(this.state.critters).filter(
+      (c) =>
+        c.caveId === this.state.activeCaveId &&
+        c.needs.health > 0 &&
+        c.role === 'shaman'
+    );
+    if (livingShamans.length === 0) {
+      return { ok: false, error: 'No living Shaman in this cave to staff the Workshop.' };
+    }
+
+    const candidates = livingShamans.filter(
+      (c) =>
+        !(
+          c.assignment.mode === 'chamber' &&
+          c.assignment.targetId === chamberId &&
+          c.assignment.slotIndex === slotIndex
+        )
+    );
+    if (candidates.length === 0) {
+      return { ok: false, error: 'Your Shaman is already staffed in this Workshop.' };
+    }
+
+    const available = candidates.filter((c) => c.assignment.mode !== 'mission');
+    if (available.length === 0) {
+      const names = candidates.map((c) => c.name).join(', ');
+      return {
+        ok: false,
+        error: `Shaman ${names} is currently busy on a surface mission and cannot staff the Workshop yet.`
+      };
+    }
+
+    const chosen = available.find((c) => c.assignment.mode === 'idle') ?? available[0];
+    return { ok: true, critter: chosen };
+  }
+
+  private pickAssignableAdult(chamberId: string, slotIndex: number | null) {
+    const adults = Object.values(this.state.critters).filter(
+      (c) =>
+        c.caveId === this.state.activeCaveId &&
+        c.needs.health > 0 &&
+        c.role !== 'hatchling' &&
+        c.assignment.mode !== 'mission' &&
+        !(
+          c.assignment.mode === 'chamber' &&
+          c.assignment.targetId === chamberId &&
+          c.assignment.slotIndex === slotIndex
+        )
+    );
+    return adults.find((c) => c.assignment.mode === 'idle') ?? adults[0] ?? null;
+  }
+
+  private autoAssignOneIdleWorker(chamberId: string, slotIndex: number | null): void {
+    const idle = Object.values(this.state.critters).find(
+      (c) =>
+        c.caveId === this.state.activeCaveId &&
+        c.needs.health > 0 &&
+        c.role !== 'hatchling' &&
+        c.assignment.mode === 'idle'
+    );
+    if (idle) {
+      assignCritterToTarget(this.state, idle.id, 'chamber', chamberId, slotIndex, {
+        pinned: false
+      });
+    }
+  }
+
+  private handleCanvasClick(worldPos: Point2D): void {
+    this.lastActionError = null;
+
+    if (this.state.phase === 'intro' && this.state.intro) {
+      const hitNodeId = hitTestIntroNode(this.state.intro, worldPos);
+      if (!hitNodeId) return;
+      const prevPhase = this.state.phase;
+      if (this.state.intro.movingToNodeId) {
+        this.state = beginIntroMove(this.state, hitNodeId);
+      } else if (hitNodeId === this.state.intro.playerNodeId) {
+        this.state = performIntroGrab(this.state);
+      } else if (canMoveIntroNode(this.state.intro, hitNodeId)) {
+        this.state = beginIntroMove(this.state, hitNodeId);
+      }
+      if (prevPhase === 'intro' && this.state.phase === 'playing') {
+        this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+        this.triggerAutosave();
+      }
+      this.syncDom(true);
+      return;
+    }
+
+    if (this.state.phase !== 'playing') return;
+
+    if (this.state.activeView === 'world') {
+      const hitWorld = hitTestWorldNode(this.state, worldPos);
+      this.state.selectedEntity = hitWorld ? { type: 'worldNode', id: hitWorld } : null;
+      this.syncDom(true);
+      return;
+    }
+
+    const cave = this.state.caves[this.state.activeCaveId];
+    if (!cave) return;
+
+    // Active Dig Tool interaction
+    if (this.digTool.mode === 'freeform_dig' && this.digTool.originChamberId) {
+      const hit = hitTestCaveScene(cave, this.state.critters, worldPos);
+      if (hit?.type === 'pocket') {
+        const res = planPocketChamberDig(this.state, hit.id, this.digTool.originChamberId);
+        if (res.ok) {
+          this.autoAssignOneIdleWorker(res.chamberId, null);
+          this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        } else {
+          this.lastActionError = res.error;
+        }
+      } else {
+        const res = planFreeformChamberDig(
+          this.state,
+          this.digTool.originChamberId,
+          worldPos,
+          this.digTool.digSize
+        );
+        if (res.ok) {
+          this.autoAssignOneIdleWorker(res.chamberId, null);
+          this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+        } else {
+          this.lastActionError = res.error;
+        }
+      }
+      this.syncDom(true);
+      return;
+    }
+
+    if (this.digTool.mode === 'cross_tunnel' && this.digTool.originChamberId) {
+      const hit = hitTestCaveScene(cave, this.state.critters, worldPos);
+      if (hit?.type === 'chamber') {
+        const res = connectExistingChambers(
+          this.state,
+          this.digTool.originChamberId,
+          hit.id
+        );
+        if (!res.ok) this.lastActionError = res.error;
+        this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+      } else {
+        this.lastActionError = 'Click another chamber within range to connect a cross-tunnel.';
+      }
+      this.syncDom(true);
+      return;
+    }
+
+    // Standard selection hit-testing
+    const hit = hitTestCaveScene(cave, this.state.critters, worldPos);
+    this.state.selectedEntity = hit;
+    this.syncDom(true);
+  }
+
+  private async handleFileImport(): Promise<void> {
+    const file = this.fileInput.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const res = importSave(text);
+    if (!res.ok) {
+      alert(`Save Import Failed: ${res.error}`);
+      return;
+    }
+    this.state = res.saveFile.state;
+    this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
+    this.activeModal = 'none';
+    this.quickStartOpen = false;
+    this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+    this.syncDom(true);
+  }
+
+  private triggerAutosave(): void {
+    if (this.state.phase !== 'playing' && this.state.phase !== 'intro') return;
+    const savedAt = saveAutosave(this.state);
+    if (savedAt) {
+      const d = new Date(savedAt);
+      this.lastAutosaveLabel = d.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+  }
+
+  private patchElement(key: string, el: HTMLElement, nextHtml: string, hideWhenEmpty = true): void {
+    if (hideWhenEmpty) {
+      el.classList.toggle('hidden', nextHtml.trim().length === 0);
+    }
+    if (this.htmlCache[key] !== nextHtml) {
+      this.htmlCache[key] = nextHtml;
+      el.innerHTML = nextHtml;
+    }
+  }
+
+  private syncDom(force: boolean): void {
+    if (!force && this.isPointerDownInUi) return;
+
+    this.patchElement('topLeft', this.elTopLeft, renderTopLeftHudHtml(this.state));
+    this.patchElement(
+      'topRight',
+      this.elTopRight,
+      renderTopRightHudHtml(this.state, this.lastAutosaveLabel)
+    );
+    this.patchElement(
+      'inspector',
+      this.elInspector,
+      renderInspectorHtml(this.state, this.digTool, this.lastActionError)
+    );
+    this.patchElement(
+      'bottomBar',
+      this.elBottomBar,
+      renderBottomBarHtml(this.state, this.activeModal)
+    );
+    this.patchElement(
+      'systemModal',
+      this.elSystemModal,
+      renderSystemModalHtml(this.state, this.activeModal, this.lastActionError, this.selectedLogId)
+    );
+
+    const backdropHtml = renderBackdropModalHtml(
+      this.state,
+      this.quickStartOpen,
+      this.draftSelection,
+      this.contemplationOpen
+    );
+    this.patchElement('backdrop', this.elBackdrop, backdropHtml ?? '');
+  }
+
+  private loop = (nowMs: number): void => {
+    const dtSec = Math.min(0.25, Math.max(0, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+
+    if (this.state.phase === 'intro' && this.state.intro?.movingToNodeId) {
+      const prevPhase = this.state.phase;
+      const res = stepIntroTravel(this.state, dtSec);
+      this.state = res.state;
+      if (res.arrived) {
+        if (prevPhase === 'intro' && this.state.phase === 'playing') {
+          this.host.fitWorld(WORLD_WIDTH, WORLD_HEIGHT);
+          this.triggerAutosave();
+        }
+        this.syncDom(true);
+      }
+    }
+
+    // Fixed-timestep simulation accumulator (auto-pauses whenever any modal dialog is open)
+    const modalBlocking =
+      this.state.pendingEvents.length > 0 ||
+      Boolean(this.state.tutorial?.activePrompt) ||
+      this.contemplationOpen ||
+      this.activeModal !== 'none';
+    if (this.state.phase === 'playing' && this.state.speed > 0 && !modalBlocking) {
+      const rate =
+        this.state.speed === 2 ? TICKS_PER_SECOND_2X : TICKS_PER_SECOND_1X;
+      const stepSec = 1 / rate;
+      this.accumulatorSec += dtSec;
+
+      let stepped = false;
+      while (this.accumulatorSec >= stepSec) {
+        this.accumulatorSec -= stepSec;
+        stepSimulation(this.state);
+        stepped = true;
+        if (this.state.phase !== 'playing') {
+          this.accumulatorSec = 0;
+          break;
+        }
+      }
+      if (stepped) {
+        this.syncDom(false);
+      }
+    }
+
+    // 30-second localStorage autosave
+    if (nowMs - this.lastAutosaveMs >= AUTOSAVE_INTERVAL_MS) {
+      this.lastAutosaveMs = nowMs;
+      this.triggerAutosave();
+      this.syncDom(false);
+    }
+
+    // Read-only Canvas render pass
+    const timeSec = nowMs / 1000;
+    if (this.state.phase === 'intro' && this.state.intro) {
+      renderIntroScene(this.host, this.state.intro, timeSec);
+    } else if (this.state.phase === 'playing' || this.state.phase === 'gameover') {
+      if (this.state.activeView === 'world') {
+        renderWorldScene(this.host, this.state, timeSec);
+      } else {
+        renderCaveScene(this.host, this.state, this.digTool, timeSec);
+      }
+    } else {
+      // Title Screen ambient mountain vista backdrop behind title card
+      renderTitleBackdrop(this.host, timeSec);
+    }
+
+    requestAnimationFrame(this.loop);
+  };
+}
+
+function renderTitleBackdrop(host: CanvasHost, timeSec: number): void {
+  const ctx = host.ctx;
+  ctx.save();
+  ctx.scale(host.dpr, host.dpr);
+  const g = ctx.createLinearGradient(0, 0, host.width, host.height);
+  g.addColorStop(0, '#2a1617');
+  g.addColorStop(0.5, '#192231');
+  g.addColorStop(1, '#101622');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, host.width, host.height);
+
+  for (let i = 0; i < 28; i++) {
+    const x = ((i * 73 + timeSec * 18) % host.width);
+    const y = host.height - ((i * 53 + timeSec * 24) % host.height);
+    ctx.beginPath();
+    ctx.arc(x, y, 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 190, 105, 0.35)';
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+new CritterCaveApp();

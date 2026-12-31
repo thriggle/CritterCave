@@ -1,0 +1,426 @@
+{
+  "notions": {
+    "egg_nest": {
+      "id": "egg_nest",
+      "name": "Warm Egg Cradles",
+      "description": "Unhatched clutches shiver on bare rock. Woven moss-and-clay Egg Nests could nurture them safely into hatchlings.",
+      "unlocksFactId": "egg_nest",
+      "ponderTicks": 260,
+      "primaryDomain": "nursing",
+      "triggers": ["has_eggs"],
+      "witnessTags": ["built_den", "tended_wounds", "herbs_forage", "egg_laid"],
+      "baseWeight": 1.4,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.2, "selfReflection": 0.3 }
+    },
+    "brood_discipline": {
+      "id": "brood_discipline",
+      "name": "Counting Hungry Mouths",
+      "description": "Every new clutch stretches rations thinner—or forces hungry mothers to reabsorb eggs. Wise matchmaking could pace our brood and pair our sharpest elders.",
+      "unlocksFactId": "brood_discipline",
+      "ponderTicks": 320,
+      "primaryDomain": "nursing",
+      "triggers": ["has_eggs", "low_food"],
+      "witnessTags": ["egg_laid", "egg_resorbed", "ate_cold_egg", "fertilized"],
+      "baseWeight": 1.15,
+      "traitWeights": { "imagination": 0.3, "awareness": 0.3, "selfReflection": 0.4 }
+    },
+    "shell_heraldry": {
+      "id": "shell_heraldry",
+      "name": "Mottled Shells & Changing Scales",
+      "description": "Some freshly laid eggs carry faint parental flecks before ever touching a hearth, and elders shift scale-phases with the seasons.",
+      "unlocksFactId": "shell_heraldry",
+      "ponderTicks": 340,
+      "primaryDomain": "arcane",
+      "triggers": ["has_eggs"],
+      "witnessTags": ["sex_shifted", "imprinted_hatch", "egg_laid"],
+      "baseWeight": 1.0,
+      "traitWeights": { "imagination": 0.3, "awareness": 0.4, "selfReflection": 0.3 }
+    },
+    "shaman_regalia": {
+      "id": "shaman_regalia",
+      "name": "Who Speaks When Elder Sleeps?",
+      "description": "Our founder led us out of the fire on grit alone, yet younger gifted minds need visible Totem Regalia and formal Workshop mentorship to carry the tribe's voice.",
+      "unlocksFactId": "shaman_regalia",
+      "ponderTicks": 380,
+      "primaryDomain": "social",
+      "triggers": ["shaman_succession"],
+      "witnessTags": ["worker_sparked_notion", "tended_wounds", "outsider_tracks"],
+      "baseWeight": 1.1,
+      "traitWeights": { "imagination": 0.3, "awareness": 0.3, "selfReflection": 0.4 }
+    },
+    "camp_craft": {
+      "id": "camp_craft",
+      "name": "Braided Vines & Tool Handles",
+      "description": "Twisted bramble creepers and split branches could be lashed into sturdy hauling sacks, padded bark caps, and stone picks.",
+      "unlocksFactId": "camp_craft",
+      "ponderTicks": 280,
+      "primaryDomain": "crafting",
+      "triggers": ["foraged_vines", "foraged_wood", "multi_chamber"],
+      "witnessTags": ["foraged_wood", "stream_forage", "herbs_forage", "built_cache", "built_den", "chamber_dug"],
+      "baseWeight": 1.35,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.4, "selfReflection": 0.1 }
+    },
+    "ladders": {
+      "id": "ladders",
+      "name": "Pegged Shaft Ropes",
+      "description": "Scrambling up steep warren shafts wastes breath. Knotted vines and wooden pegs could speed our climbs.",
+      "unlocksFactId": "ladders",
+      "ponderTicks": 340,
+      "primaryDomain": "earth",
+      "triggers": ["multi_chamber", "foraged_vines"],
+      "witnessTags": ["chamber_dug", "foraged_wood"],
+      "baseWeight": 0.9,
+      "traitWeights": { "imagination": 0.6, "awareness": 0.4, "selfReflection": 0.0 }
+    },
+    "grub_farm": {
+      "id": "grub_farm",
+      "name": "Taming Plump Grubs",
+      "description": "Wild log-grubs fatten quickly in damp rot. Could we raise them inside clay troughs?",
+      "unlocksFactId": "grub_farm",
+      "ponderTicks": 360,
+      "primaryDomain": "herbology",
+      "triggers": ["low_food", "foraged_grubs"],
+      "witnessTags": ["foraged_grubs", "stream_forage"],
+      "baseWeight": 1.5,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.5, "selfReflection": 0.0 }
+    },
+    "fire_pit": {
+      "id": "fire_pit",
+      "name": "Cradled Coals",
+      "description": "Dry deadfall and struck flint could keep a tame hearth glowing underground.",
+      "unlocksFactId": "fire_pit",
+      "ponderTicks": 360,
+      "primaryDomain": "fire",
+      "triggers": ["cold_or_dark", "foraged_wood"],
+      "witnessTags": ["foraged_wood", "chamber_dug"],
+      "baseWeight": 1.3,
+      "traitWeights": { "imagination": 0.6, "awareness": 0.4, "selfReflection": 0.0 }
+    },
+    "treasure_horde": {
+      "id": "treasure_horde",
+      "name": "Glittering Pile",
+      "description": "Bright metals, glass, and gems hum with strange resonance when heaped together.",
+      "unlocksFactId": "treasure_horde",
+      "ponderTicks": 300,
+      "primaryDomain": "arcane",
+      "triggers": ["has_treasure"],
+      "witnessTags": ["spotted_treasure", "built_cache"],
+      "baseWeight": 1.2,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.0, "selfReflection": 0.5 }
+    },
+    "hide_the_door": {
+      "id": "hide_the_door",
+      "name": "Hide the Door",
+      "description": "Tall-folk burned our huts because they saw them. What if brambles hid our cave mouth?",
+      "unlocksFactId": "hide_the_door",
+      "ponderTicks": 400,
+      "primaryDomain": "sneaking",
+      "triggers": ["high_visibility"],
+      "witnessTags": ["foraged_wood", "herbs_forage", "built_fire_pit"],
+      "baseWeight": 1.1,
+      "traitWeights": { "imagination": 0.2, "awareness": 0.6, "selfReflection": 0.2 }
+    },
+    "large_chambers": {
+      "id": "large_chambers",
+      "name": "Vaulted Pillars",
+      "description": "Leaving stone ribs along the ceiling could let us hollow out grand multi-room caverns.",
+      "unlocksFactId": "large_chambers",
+      "ponderTicks": 600,
+      "primaryDomain": "earth",
+      "triggers": ["multi_chamber"],
+      "witnessTags": ["chamber_dug"],
+      "baseWeight": 1.0,
+      "traitWeights": { "imagination": 0.7, "awareness": 0.0, "selfReflection": 0.3 }
+    },
+    "pit_traps": {
+      "id": "pit_traps",
+      "name": "False-Floor Tunnels",
+      "description": "The forest beast lunged blindly. A hidden drop in our entry tunnel could stop larger foes.",
+      "unlocksFactId": "pit_traps",
+      "ponderTicks": 480,
+      "primaryDomain": "earth",
+      "triggers": ["combat_scratch", "high_visibility"],
+      "witnessTags": ["combat_scratch", "chamber_dug"],
+      "baseWeight": 0.9,
+      "traitWeights": { "imagination": 0.4, "awareness": 0.6, "selfReflection": 0.0 }
+    },
+    "tall_folk_noise": {
+      "id": "tall_folk_noise",
+      "name": "Tall-Folk Clatter",
+      "description": "The raiders barked strange heavy sounds to coordinate. Could those grunts carry meaning?",
+      "unlocksFactId": "crude_language",
+      "ponderTicks": 700,
+      "primaryDomain": "social",
+      "triggers": ["high_visibility"],
+      "witnessTags": ["combat_scratch", "outsider_tracks"],
+      "baseWeight": 0.6,
+      "traitWeights": { "imagination": 0.2, "awareness": 0.3, "selfReflection": 0.5 }
+    },
+    "foraging_paths": {
+      "id": "foraging_paths",
+      "name": "Scrounging the Brush",
+      "description": "Empty bellies push eyes toward the forest fringe outside our hollow.",
+      "unlocksFactId": "foraging",
+      "ponderTicks": 240,
+      "primaryDomain": "herbology",
+      "triggers": ["low_food"],
+      "witnessTags": ["foraged_grubs"],
+      "baseWeight": 1.2,
+      "traitWeights": { "imagination": 0.2, "awareness": 0.8, "selfReflection": 0.0 }
+    },
+    "clayworks": {
+      "id": "clayworks",
+      "name": "Fired Clay Vessels",
+      "description": "Wet river clay hardens near hearth embers into durable pots, bricks, and trap plates.",
+      "unlocksFactId": "clayworks",
+      "ponderTicks": 520,
+      "primaryDomain": "fire",
+      "triggers": ["multi_chamber", "cold_or_dark"],
+      "witnessTags": ["built_fire_pit", "stream_forage", "chamber_dug"],
+      "baseWeight": 0.45,
+      "traitWeights": { "imagination": 0.7, "awareness": 0.1, "selfReflection": 0.2 }
+    },
+    "armory": {
+      "id": "armory",
+      "name": "Sharpened Spear Racks",
+      "description": "Bundled hardwood shafts tipped with knapped stone could arm a stout warren watch.",
+      "unlocksFactId": "armory",
+      "ponderTicks": 460,
+      "primaryDomain": "smacking",
+      "triggers": ["combat_scratch", "high_visibility"],
+      "witnessTags": ["combat_scratch", "foraged_wood", "crafted_gear"],
+      "baseWeight": 0.65,
+      "traitWeights": { "imagination": 0.3, "awareness": 0.5, "selfReflection": 0.2 }
+    },
+    "flawed_rock_soup": {
+      "id": "flawed_rock_soup",
+      "name": "Boiling Gravel Broth",
+      "description": "Cave grubs chew damp earth and grow plump—surely simmering smooth pebbles will yield a hearty soup!",
+      "unlocksFactId": "",
+      "isFlawed": true,
+      "primaryDomain": "herbology",
+      "flawedRefutation": "Boiled pebbles remain stubbornly crunchy; critters need real organic rations, not gravel broth.",
+      "ponderTicks": 180,
+      "triggers": ["low_food"],
+      "baseWeight": 0.7,
+      "traitWeights": { "imagination": 0.9, "awareness": 0.0, "selfReflection": 0.1 }
+    },
+    "flawed_hollow_pillars": {
+      "id": "flawed_hollow_pillars",
+      "name": "Chipping Out Every Pillar",
+      "description": "Stone ceiling ribs just block floor space! What if we shave away every last support pillar?",
+      "unlocksFactId": "",
+      "isFlawed": true,
+      "primaryDomain": "earth",
+      "flawedRefutation": "A miniature test arch collapsed immediately—load-bearing stone ribs are essential for vaulted caverns.",
+      "ponderTicks": 190,
+      "triggers": ["multi_chamber"],
+      "baseWeight": 0.65,
+      "traitWeights": { "imagination": 0.9, "awareness": 0.0, "selfReflection": 0.1 }
+    },
+    "flawed_smoke_blanket": {
+      "id": "flawed_smoke_blanket",
+      "name": "Plugging Smoke Drafts for Warmth",
+      "description": "Hearth smoke feels warm rising off the coals—sealing every draft crack should trap cozy heat indoors!",
+      "unlocksFactId": "",
+      "isFlawed": true,
+      "primaryDomain": "fire",
+      "flawedRefutation": "Sealing a test brazier nearly choked the Workshop; fire smoke must vent cleanly near the surface.",
+      "ponderTicks": 180,
+      "triggers": ["cold_or_dark"],
+      "baseWeight": 0.65,
+      "traitWeights": { "imagination": 0.85, "awareness": 0.05, "selfReflection": 0.1 }
+    },
+    "flawed_painted_shells": {
+      "id": "flawed_painted_shells",
+      "name": "Smearing Yellow Mud on Eggs",
+      "description": "If gold makes shells hum with draconic might, painting eggs bright yellow ought to hatch instant dragons!",
+      "unlocksFactId": "",
+      "isFlawed": true,
+      "primaryDomain": "arcane",
+      "flawedRefutation": "Yellow ochre flakes right off; true shell attunement requires sustained elemental and material aura.",
+      "ponderTicks": 200,
+      "triggers": ["has_eggs"],
+      "baseWeight": 0.6,
+      "traitWeights": { "imagination": 0.95, "awareness": 0.0, "selfReflection": 0.05 }
+    },
+    "flawed_croak_serenade": {
+      "id": "flawed_croak_serenade",
+      "name": "Croaking Backwards at Eggs",
+      "description": "Bellowing loud lullabies while hopping backwards around a clutch ought to freeze scale-shifts and hatch chicks overnight!",
+      "unlocksFactId": "",
+      "isFlawed": true,
+      "primaryDomain": "nursing",
+      "flawedRefutation": "Hours of backwards croaking left everyone hoarse while the eggs incubated at their exact normal pace.",
+      "ponderTicks": 185,
+      "triggers": ["has_eggs"],
+      "baseWeight": 0.6,
+      "traitWeights": { "imagination": 0.9, "awareness": 0.0, "selfReflection": 0.1 }
+    },
+    "flawed_biggest_hat": {
+      "id": "flawed_biggest_hat",
+      "name": "Biggest Hat Makes Smartest Brain",
+      "description": "If a Totem Headdress marks a wise Shaman, stacking three giant hollow gourds on anyone's head should grant instant genius!",
+      "unlocksFactId": "",
+      "isFlawed": true,
+      "primaryDomain": "social",
+      "flawedRefutation": "Towering gourd hats only made testers bonk low tunnel lintels; true shamanic authority requires gifted aptitude and training.",
+      "ponderTicks": 185,
+      "triggers": ["shaman_succession"],
+      "baseWeight": 0.6,
+      "traitWeights": { "imagination": 0.9, "awareness": 0.0, "selfReflection": 0.1 }
+    }
+  },
+  "facts": {
+    "den": {
+      "id": "den",
+      "name": "Sleeping Dens",
+      "description": "Instinctive craft for weaving soft, restful Sleeping Dens.",
+      "category": "room"
+    },
+    "cache": {
+      "id": "cache",
+      "name": "Stone Caches",
+      "description": "Instinctive storage alcoves to keep food from spoiling on damp cave floors.",
+      "category": "room"
+    },
+    "foraging": {
+      "id": "foraging",
+      "name": "Surface Foraging",
+      "description": "Targeted scavenging trips into the hillside woods for food, herbs, vines, and firewood.",
+      "category": "survival"
+    },
+    "brood_discipline": {
+      "id": "brood_discipline",
+      "name": "Brood Discipline & Matchmaking",
+      "description": "Unlocks colony-wide and per-critter Breeding Toggles to prevent famine and selectively pair high-trait lineages.",
+      "category": "survival"
+    },
+    "shell_heraldry": {
+      "id": "shell_heraldry",
+      "name": "Shell Mottling & Cycle Lore",
+      "description": "Reveals hidden parental Lineage Imprints on unhatched eggs and exact sequential sex-shift countdowns on adult critters.",
+      "category": "draconic"
+    },
+    "shaman_regalia": {
+      "id": "shaman_regalia",
+      "name": "Symbols of Tribal Authority",
+      "description": "Unlocks crafting Totem Headdresses and Bone Totem Staffs plus the Shaman's Workshop Apprentice seat to anoint Gifted Minds.",
+      "category": "diplomacy"
+    },
+    "camp_craft": {
+      "id": "camp_craft",
+      "name": "Camp Weaving & Toolcraft",
+      "description": "Unlocks crafting Woven Vine Sacks, Padded Bark Caps, and Knapped Stone Picks at the Workshop or Armory.",
+      "category": "survival"
+    },
+    "grub_farm": {
+      "id": "grub_farm",
+      "name": "Grub Farming",
+      "description": "Allows constructing Grub Farms and crafting Grub-Prod Sticks for dependable underground harvests.",
+      "category": "room"
+    },
+    "fire_pit": {
+      "id": "fire_pit",
+      "name": "Tamed Fire Pit",
+      "description": "Allows constructing wood-fed Fire Pits for warmth and light.",
+      "category": "room"
+    },
+    "treasure_horde": {
+      "id": "treasure_horde",
+      "name": "Treasure Hording",
+      "description": "Allows constructing Treasure Hordes to store treasures and radiate material influence.",
+      "category": "room"
+    },
+    "egg_nest": {
+      "id": "egg_nest",
+      "name": "Egg Nests",
+      "description": "Allows constructing insulated Egg Nests to incubate clutches into specialized archetypes.",
+      "category": "room"
+    },
+    "ladders": {
+      "id": "ladders",
+      "name": "Tunnel Ladders",
+      "description": "Unlocks Rope & Peg Ladders to speed critter travel along steep vertical shafts.",
+      "category": "survival"
+    },
+    "hide_the_door": {
+      "id": "hide_the_door",
+      "name": "Disguised Entrances",
+      "description": "Allows camouflaging surface tunnels to lower Visibility and crafting Mossy Camo Cloaks.",
+      "category": "defense"
+    },
+    "large_chambers": {
+      "id": "large_chambers",
+      "name": "Vaulted Large Chambers",
+      "description": "Unlocks digging and expanding 3-slot Large Chambers.",
+      "category": "room"
+    },
+    "pit_traps": {
+      "id": "pit_traps",
+      "name": "Tunnel Pit Traps",
+      "description": "Unlocks spiked pit traps in cave connections.",
+      "category": "defense"
+    },
+    "crude_language": {
+      "id": "crude_language",
+      "name": "Crude Outsider Tongue",
+      "description": "Enables bargaining with cave guests like Ogres and Necromancers.",
+      "category": "diplomacy"
+    },
+    "clayworks": {
+      "id": "clayworks",
+      "name": "Kiln Clayworks",
+      "description": "Allows constructing Clayworks kilns for shaping bricks, pots, and trap mechanisms.",
+      "category": "room"
+    },
+    "armory": {
+      "id": "armory",
+      "name": "Guard Armories",
+      "description": "Allows constructing Guard Armories and crafting spears, pikes, bucklers, and bone helms.",
+      "category": "defense"
+    },
+    "draconic_lore_1": {
+      "id": "draconic_lore_1",
+      "name": "Draconic Covenant I",
+      "description": "Ancient memory of the scaled ancestors who once sheltered our warrens beneath crimson wings.",
+      "category": "draconic"
+    },
+    "draconic_lore_2": {
+      "id": "draconic_lore_2",
+      "name": "Auric Shell Resonance",
+      "description": "Secrets of how hoarded gold and hearth-heat attune slumbering eggs toward draconic kinship.",
+      "category": "draconic"
+    },
+    "draconic_incubation": {
+      "id": "draconic_incubation",
+      "name": "Draconic Incubation Rites",
+      "description": "Sacred Egg Nest rite enabling an egg steeped in intense heat and Gold resonance to hatch as a Dragon Hatchling.",
+      "category": "draconic"
+    }
+  },
+  "tablets": {
+    "tablet_1": {
+      "id": "tablet_1",
+      "name": "First Draconic Tablet: The Scaled Covenant",
+      "description": "Weathered basalt slab etched with the ancient pact between cave-kin and the slumbering dragon bloodline.",
+      "decodeTicks": 480,
+      "unlocksFactId": "draconic_lore_1"
+    },
+    "tablet_2": {
+      "id": "tablet_2",
+      "name": "Second Draconic Tablet: Veins of Gold & Flame",
+      "description": "Obsidian shard detailing how hoarded gold and subterranean heat resonate through unhatched shells.",
+      "decodeTicks": 600,
+      "unlocksFactId": "draconic_lore_2"
+    },
+    "tablet_3": {
+      "id": "tablet_3",
+      "name": "Third Draconic Tablet: Rite of the Baby God",
+      "description": "Sacred hearth-script revealing the exact thermal and auric cradle rites required to awaken a Dragon Hatchling.",
+      "decodeTicks": 760,
+      "unlocksFactId": "draconic_incubation"
+    }
+  },
+  "baselineDay1Facts": ["den", "cache", "foraging"]
+}
