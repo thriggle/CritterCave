@@ -489,6 +489,62 @@
       "statModifiers": {
         "domainBonuses": { "arcane": 14, "smacking": 8 }
       }
+    },
+    "clay_pottery": {
+      "id": "clay_pottery",
+      "name": "Kiln-Fired Pottery",
+      "description": "Burnished clay jars and stamped trade vessels fired in a Clayworks kiln. Prized for colony Wealth and bartering.",
+      "category": "treasure",
+      "size": 2,
+      "tags": ["treasure", "pottery", "trade_good"],
+      "materials": ["clay"],
+      "wealth": 7,
+      "influencePerUnit": 5,
+      "requiredFact": "clayworks",
+      "craftedAt": ["clayworks"],
+      "craftCost": { "clay": 2, "wood": 1 },
+      "craftTicks": 150
+    },
+    "pebble_sling": {
+      "id": "pebble_sling",
+      "name": "Braided Pebble Sling",
+      "description": "Light one-handed vine sling that whips smooth cavern pebbles down long warren tunnels.",
+      "category": "equipment",
+      "size": 1,
+      "tags": ["equipment", "weapon", "ranged"],
+      "materials": ["vines", "stone"],
+      "wealth": 0,
+      "influencePerUnit": 0,
+      "equipSlot": "hand",
+      "handsRequired": 1,
+      "requiredFact": "armory",
+      "craftedAt": ["armory"],
+      "craftCost": { "vines": 2, "stone": 1 },
+      "craftTicks": 130,
+      "statModifiers": {
+        "domainBonuses": { "throwing": 18 }
+      }
+    },
+    "bone_javelin": {
+      "id": "bone_javelin",
+      "name": "Barbed Bone Javelin",
+      "description": "Hardwood throwing spear tipped with carved beast bone for skirmishes and tunnel defense.",
+      "category": "equipment",
+      "size": 2,
+      "tags": ["equipment", "weapon", "ranged"],
+      "materials": ["wood", "bones"],
+      "wealth": 0,
+      "influencePerUnit": 0,
+      "equipSlot": "hand",
+      "handsRequired": 1,
+      "requiredFact": "armory",
+      "craftedAt": ["armory"],
+      "craftCost": { "wood": 1, "bones": 2 },
+      "craftTicks": 165,
+      "statModifiers": {
+        "bravery": 1,
+        "domainBonuses": { "throwing": 24, "smacking": 10 }
+      }
     }
   }
 }

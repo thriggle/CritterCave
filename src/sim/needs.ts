@@ -3,6 +3,8 @@ import {
   APPRENTICE_MENTOR_PONDER_BONUS,
   APPRENTICESHIP_DURATION_TICKS,
   BED_HEAL_PER_TICK,
+  CLAYWORKS_INSCRIBE_COST,
+  CLAYWORKS_INSCRIBE_TICKS,
   DEFAULT_MAX_NOTIONS,
   ENERGY_DRAIN_IDLE_PER_TICK,
   ENERGY_DRAIN_WORK_PER_TICK,
@@ -36,7 +38,7 @@ import {
   WORKSHOP_TEND_HEAL_PER_TICK
 } from '../data/constants';
 import { getItemDef, getItemSize, itemHasTag } from '../data/items';
-import { NOTION_CATALOG } from '../data/progression';
+import { FACT_CATALOG, NOTION_CATALOG } from '../data/progression';
 import {
   Cave,
   Chamber,
@@ -47,7 +49,7 @@ import {
 } from '../types/state';
 import { promoteCritterToShaman } from './breeding';
 import { getChamberSmokeWorkMultiplier } from './environment';
-import { addLog } from './factory';
+import { addLog, unlockFactIfMissing } from './factory';
 import { findShortestPath } from './graph';
 import { countEggsInNestSlot } from './incubation';
 import {
@@ -419,6 +421,89 @@ function executeHaulStep(
 
   critter.cargo = createEmptyInventory();
   critter.haulTask = null;
+}
+
+function advanceClayworksInscription(
+  state: GameState,
+  cave: Cave,
+  critter: Critter,
+  chamber: Chamber,
+  slot: ChamberSlot,
+  envWorkMult: number
+): boolean {
+  if (!slot.inscribingFactId) return false;
+  const carryBulk = getEffectiveCarryBulk(critter);
+  const costEntries = Object.entries(CLAYWORKS_INSCRIBE_COST);
+  const needsMaterials = costEntries.some(
+    ([matId, req]) => getItemCount(slot.deliveredMaterials, matId) < req
+  );
+
+  if (needsMaterials) {
+    const inputTask = findCraftInputHaulTask(
+      cave,
+      critter.location.chamberId,
+      chamber.id,
+      slot.index,
+      carryBulk
+    );
+    if (inputTask) {
+      critter.haulTask = inputTask;
+      executeHaulStep(state, cave, critter, inputTask);
+      return true;
+    }
+    return false;
+  }
+
+  if (!moveCritterToward(cave, critter, chamber.id)) {
+    critter.activity = 'working';
+    return true;
+  }
+
+  critter.activity = 'working';
+  const skillMult = 1 + getEffectiveDomainSkill(critter, 'crafting') * 0.004;
+  slot.inscribeProgress = Math.min(
+    100,
+    (slot.inscribeProgress ?? 0) + (100 / CLAYWORKS_INSCRIBE_TICKS) * envWorkMult * skillMult
+  );
+  slot.workProgress = slot.inscribeProgress;
+  addDomainExperience(critter, 'crafting', 0.04);
+  addDomainExperience(critter, 'arcane', 0.03);
+  addDomainExperience(critter, 'fire', 0.03);
+
+  if (slot.inscribeProgress >= 100) {
+    for (const [matId, req] of costEntries) {
+      addItemCount(slot.deliveredMaterials, matId, -req);
+    }
+    const factId = slot.inscribingFactId;
+    slot.inscribingFactId = null;
+    slot.inscribeProgress = 0;
+    slot.workProgress = 0;
+
+    if (!cave.inscribedTablets) cave.inscribedTablets = [];
+    cave.inscribedTablets.push({
+      id: `ctab_${state.nextIdCounter++}`,
+      factId,
+      inscribedDay: state.day,
+      inscribedBy: critter.name
+    });
+    cave.metrics.wealth = Math.max(cave.metrics.wealth, 0);
+
+    const unlockedWritten = unlockFactIfMissing(state, 'written_records');
+    const factName = FACT_CATALOG[factId]?.name ?? factId;
+    addLog(
+      state,
+      'discovery',
+      `${critter.name} fired an Inscribed Clay Tablet preserving "${factName}"!${
+        unlockedWritten ? ' Unlocked Fact: Wedge-Script Clay Records!' : ''
+      }`,
+      {
+        title: `Clay Tablet Inscribed: ${factName}`,
+        detail: `Preserved in ${chamber.name} by ${critter.name}. Can be salvaged as a compact heirloom during fallen-cave escapes to carry extra ancestral knowledge.`,
+        focusEntity: { type: 'chamber', id: chamber.id, label: chamber.name }
+      }
+    );
+  }
+  return true;
 }
 
 function advanceSlotEquipmentCraft(
@@ -954,6 +1039,22 @@ function stepAssignedChamberWork(
     return false;
   }
 
+  if (slot.component === 'clayworks') {
+    if (slot.inscribingFactId) {
+      if (advanceClayworksInscription(state, cave, critter, chamber, slot, envWorkMult)) {
+        return true;
+      }
+    }
+    if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+      if (advanceSlotEquipmentCraft(state, cave, critter, chamber, slot, envWorkMult)) {
+        return true;
+      }
+    }
+    slot.workProgress = 0;
+    critter.activity = 'idle';
+    return false;
+  }
+
   if (slot.component === 'egg_nest') {
     const eggsHere = Object.values(state.eggs).filter(
       (e) => e.caveId === cave.id && e.chamberId === chamber.id
@@ -1059,6 +1160,35 @@ export function stepCritterNeedsAndWork(state: GameState): void {
 
     // Off-map foraging / mission critters are stepped by missions.ts
     if (critter.activity === 'on_mission') {
+      continue;
+    }
+
+    // Active raid defense / fleeing overrides normal idle chores temporarily
+    const hasLiveRaid = Object.values(state.raids ?? {}).some(
+      (r) => r.caveId === cave.id && r.phase !== 'warning'
+    );
+    if (hasLiveRaid && critter.activity === 'fleeing') {
+      const denBed = findAvailableDenBed(cave, critter, state.critters);
+      if (denBed) {
+        moveCritterToward(cave, critter, denBed.chamberId);
+      } else {
+        const deepest = Object.values(cave.chambers)
+          .filter((c) => c.excavated)
+          .sort((a, b) => b.pos.x - a.pos.x)[0];
+        if (deepest) moveCritterToward(cave, critter, deepest.id);
+      }
+      continue;
+    }
+    if (hasLiveRaid && critter.activity === 'fighting') {
+      const raid = Object.values(state.raids ?? {}).find(
+        (r) => r.caveId === cave.id && r.phase === 'invading'
+      );
+      const targetRaider = raid?.raiders.find((r) => r.hp > 0 && r.location.nodeId !== 'SURFACE');
+      if (targetRaider && cave.chambers[targetRaider.location.nodeId]) {
+        if (critter.location.chamberId !== targetRaider.location.nodeId) {
+          moveCritterToward(cave, critter, targetRaider.location.nodeId);
+        }
+      }
       continue;
     }
 

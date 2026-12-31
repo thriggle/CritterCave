@@ -428,6 +428,16 @@ button.btn-danger {
   gap: 12px;
 }
 
+.ui-modal.roster-modal {
+  width: min(1240px, calc(100vw - 32px));
+}
+
+.roster-modal .roster-table th,
+.roster-modal .roster-table td {
+  padding: 6px 6px;
+  font-size: 12px;
+}
+
 .roster-table {
   width: 100%;
   border-collapse: collapse;
@@ -439,6 +449,39 @@ button.btn-danger {
   text-align: left;
   padding: 7px 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.roster-table th button.roster-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.roster-table th button.roster-sort-btn:hover:not(:disabled) {
+  background: none;
+  border-color: transparent;
+  color: var(--accent-gold);
+}
+
+.roster-table th button.roster-sort-btn:active:not(:disabled) {
+  transform: none;
+}
+
+.roster-table th button.roster-sort-btn:focus-visible {
+  outline: 1px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+.roster-table th.sorted button.roster-sort-btn {
+  color: var(--accent-gold);
 }
 
 .muted {

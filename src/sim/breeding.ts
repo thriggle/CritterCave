@@ -359,6 +359,26 @@ export function toggleCritterBreeding(
   return { ok: true, allowBreeding: critter.allowBreeding };
 }
 
+export function toggleAllCrittersBreeding(
+  state: GameState
+): { ok: true; allowBreeding: boolean; updatedCount: number } | { ok: false; error: string } {
+  if (!state.progression.facts.includes('brood_discipline')) {
+    return {
+      ok: false,
+      error: 'Requires discovering Brood Discipline & Matchmaking first.'
+    };
+  }
+  const critters = Object.values(state.critters).filter((c) => c.needs.health > 0);
+  if (critters.length === 0) {
+    return { ok: false, error: 'No living critters available.' };
+  }
+  const targetAllow = !critters.every((c) => c.allowBreeding);
+  for (const critter of critters) {
+    critter.allowBreeding = targetAllow;
+  }
+  return { ok: true, allowBreeding: targetAllow, updatedCount: critters.length };
+}
+
 export function stepBreedingAndSexCycles(state: GameState): void {
   for (const cave of Object.values(state.caves)) {
     const caveCritters = Object.values(state.critters).filter(

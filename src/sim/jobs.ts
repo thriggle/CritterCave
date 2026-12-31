@@ -169,6 +169,12 @@ function countStaffOnTarget(
 }
 
 function slotHasCraftMaterials(cave: Cave, slot: ChamberSlot): boolean {
+  if (slot.component === 'clayworks' && slot.inscribingFactId) {
+    return (
+      getItemCount(slot.deliveredMaterials, 'clay') + getItemCount(cave.stockpiles, 'clay') >= 2 &&
+      getItemCount(slot.deliveredMaterials, 'wood') + getItemCount(cave.stockpiles, 'wood') >= 1
+    );
+  }
   if (!slot.craftingItemId || (slot.craftQueueCount ?? 0) <= 0) return false;
   const itemDef = getItemDef(slot.craftingItemId);
   if (!itemDef?.craftCost) return false;
@@ -416,20 +422,25 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
       if (!slot.component) continue;
       const compDef = COMPONENT_CATALOG[slot.component];
 
-      // Active equipment crafting order at Armory or Workshop
+      // Active equipment / pottery / tablet inscription order at Armory, Workshop, or Clayworks
       if (
-        (slot.component === 'armory' || slot.component === 'shaman_workshop') &&
-        slot.craftingItemId &&
-        (slot.craftQueueCount ?? 0) > 0
+        (slot.component === 'armory' ||
+          slot.component === 'shaman_workshop' ||
+          slot.component === 'clayworks') &&
+        ((slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) ||
+          (slot.component === 'clayworks' && Boolean(slot.inscribingFactId)))
       ) {
         const openSeats = Math.max(0, compDef.maxWorkers - slotStaff.length);
         if (slotHasCraftMaterials(cave, slot) && openSeats > 0) {
           jobs.push({
             id: `job:craft:${ch.id}:${slot.index}`,
             kind: 'craft_slot',
-            label: `Craft Gear (${ch.name})`,
+            label:
+              slot.component === 'clayworks' && slot.inscribingFactId
+                ? `Inscribe Tablet (${ch.name})`
+                : `Craft (${ch.name})`,
             duty: 'build_craft',
-            domain: 'crafting',
+            domain: slot.component === 'clayworks' && slot.inscribingFactId ? 'arcane' : 'crafting',
             chamberId: ch.id,
             slotIndex: slot.index,
             basePriority: 82,
@@ -646,7 +657,7 @@ function releaseIdleAutoAssignments(state: GameState, cave: Cave, adults: Critte
       continue;
     }
 
-    if (slot.component === 'armory') {
+    if (slot.component === 'armory' || slot.component === 'clayworks') {
       if (!slotHasCraftMaterials(cave, slot)) {
         assignCritterToTarget(state, critter.id, 'idle');
       }

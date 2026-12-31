@@ -9,7 +9,7 @@
       "primaryDomain": "nursing",
       "triggers": ["has_eggs"],
       "witnessTags": ["built_den", "tended_wounds", "herbs_forage", "egg_laid"],
-      "baseWeight": 1.4,
+      "baseWeight": 1.9,
       "traitWeights": { "imagination": 0.5, "awareness": 0.2, "selfReflection": 0.3 }
     },
     "brood_discipline": {
@@ -197,6 +197,133 @@
       "witnessTags": ["combat_scratch", "foraged_wood", "crafted_gear"],
       "baseWeight": 0.65,
       "traitWeights": { "imagination": 0.3, "awareness": 0.5, "selfReflection": 0.2 }
+    },
+    "fishing": {
+      "id": "fishing",
+      "name": "Tickling River Minnows",
+      "description": "Shallow pools downslope flash with fat silver fish—weaving scoops and watching currents could feed the whole warren.",
+      "unlocksFactId": "fishing",
+      "ponderTicks": 300,
+      "primaryDomain": "water",
+      "triggers": ["multi_chamber", "low_food"],
+      "witnessTags": ["stream_forage"],
+      "baseWeight": 1.15,
+      "traitWeights": { "imagination": 0.3, "awareness": 0.5, "selfReflection": 0.2 }
+    },
+    "hunting": {
+      "id": "hunting",
+      "name": "Tracking Forest Quarry",
+      "description": "Instead of waiting to bump into angry burrow beasts, small squads armed with slings and spears could stalk trails deliberately.",
+      "unlocksFactId": "hunting",
+      "ponderTicks": 360,
+      "primaryDomain": "throwing",
+      "triggers": ["low_food", "combat_scratch"],
+      "witnessTags": ["combat_scratch", "outsider_tracks"],
+      "baseWeight": 1.05,
+      "traitWeights": { "imagination": 0.3, "awareness": 0.5, "selfReflection": 0.2 }
+    },
+    "scouting": {
+      "id": "scouting",
+      "name": "Ridge-Line Watch",
+      "description": "Slipping quietly beyond Bramblewood reveals hidden streams, villages, and keeps before tall-folk notice us.",
+      "unlocksFactId": "scouting",
+      "ponderTicks": 340,
+      "primaryDomain": "sneaking",
+      "triggers": ["multi_chamber", "high_visibility"],
+      "witnessTags": ["outsider_tracks", "chamber_dug"],
+      "baseWeight": 1.1,
+      "traitWeights": { "imagination": 0.2, "awareness": 0.6, "selfReflection": 0.2 }
+    },
+    "capture": {
+      "id": "capture",
+      "name": "Snaring Live Beasts",
+      "description": "Cornered quarry lashed in tough vines could be dragged home whole for massive butcher hauls—and perhaps cages someday.",
+      "unlocksFactId": "capture",
+      "ponderTicks": 420,
+      "primaryDomain": "wrassling",
+      "requiredFacts": ["hunting"],
+      "triggers": ["low_food", "foraged_vines"],
+      "witnessTags": ["combat_scratch", "stream_forage"],
+      "baseWeight": 0.9,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.3, "selfReflection": 0.2 }
+    },
+    "thieving": {
+      "id": "thieving",
+      "name": "Quiet Fingers After Dusk",
+      "description": "Tall-folk sleep heavily beside unguarded treasure chests. Nimble scouts can pilfer shiny loot without waking the whole hamlet.",
+      "unlocksFactId": "thieving",
+      "ponderTicks": 440,
+      "primaryDomain": "sneaking",
+      "requiredFacts": ["scouting"],
+      "triggers": ["has_treasure", "high_visibility"],
+      "witnessTags": ["outsider_tracks", "spotted_treasure"],
+      "baseWeight": 0.95,
+      "traitWeights": { "imagination": 0.4, "awareness": 0.4, "selfReflection": 0.2 }
+    },
+    "raiding": {
+      "id": "raiding",
+      "name": "Warren Warband Raids",
+      "description": "A bold armed squad rushing ruins or outposts can seize rich hoards—though tall-folk will surely remember our scales.",
+      "unlocksFactId": "raiding",
+      "ponderTicks": 500,
+      "primaryDomain": "smacking",
+      "requiredFacts": ["scouting"],
+      "triggers": ["combat_scratch", "has_treasure"],
+      "witnessTags": ["combat_scratch", "crafted_gear", "raid_repelled"],
+      "baseWeight": 0.85,
+      "traitWeights": { "imagination": 0.4, "awareness": 0.3, "selfReflection": 0.3 }
+    },
+    "extortion": {
+      "id": "extortion",
+      "name": "Demanding Tribute in Broken Tongue",
+      "description": "If we speak tall-folk words loudly enough while rattling spears, frightened villagers and caravans might simply pay us to go away!",
+      "unlocksFactId": "extortion",
+      "ponderTicks": 520,
+      "primaryDomain": "social",
+      "requiredFacts": ["crude_language", "scouting"],
+      "triggers": ["high_visibility"],
+      "witnessTags": ["outsider_tracks", "raid_repelled"],
+      "baseWeight": 0.85,
+      "traitWeights": { "imagination": 0.4, "awareness": 0.2, "selfReflection": 0.4 }
+    },
+    "weapon_traps": {
+      "id": "weapon_traps",
+      "name": "Tensioned Spear Triggers",
+      "description": "Bent saplings tied across narrow shafts can whip sharpened spears straight into invading shins.",
+      "unlocksFactId": "weapon_traps",
+      "ponderTicks": 460,
+      "primaryDomain": "smacking",
+      "requiredFacts": ["pit_traps"],
+      "triggers": ["combat_scratch", "raid_repelled"],
+      "witnessTags": ["combat_scratch", "crafted_gear", "raid_repelled"],
+      "baseWeight": 0.9,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.3, "selfReflection": 0.2 }
+    },
+    "rock_fall_traps": {
+      "id": "rock_fall_traps",
+      "name": "Rigged Ceiling Deadfalls",
+      "description": "Loose slate balanced on vine props drops an entire tunnel roof onto bold intruders.",
+      "unlocksFactId": "rock_fall_traps",
+      "ponderTicks": 480,
+      "primaryDomain": "earth",
+      "requiredFacts": ["pit_traps"],
+      "triggers": ["multi_chamber", "raid_repelled"],
+      "witnessTags": ["chamber_dug", "raid_repelled"],
+      "baseWeight": 0.9,
+      "traitWeights": { "imagination": 0.5, "awareness": 0.3, "selfReflection": 0.2 }
+    },
+    "net_traps": {
+      "id": "net_traps",
+      "name": "Weighted Bramble Snares",
+      "description": "Woven vine nets hoisted above a chokepoint tangle tall-folk legs so defenders can skewer them safely.",
+      "unlocksFactId": "net_traps",
+      "ponderTicks": 420,
+      "primaryDomain": "crafting",
+      "requiredFacts": ["camp_craft"],
+      "triggers": ["foraged_vines", "raid_repelled"],
+      "witnessTags": ["stream_forage", "raid_repelled"],
+      "baseWeight": 0.95,
+      "traitWeights": { "imagination": 0.4, "awareness": 0.4, "selfReflection": 0.2 }
     },
     "flawed_rock_soup": {
       "id": "flawed_rock_soup",
@@ -392,8 +519,74 @@
     "armory": {
       "id": "armory",
       "name": "Guard Armories",
-      "description": "Allows constructing Guard Armories and crafting spears, pikes, bucklers, and bone helms.",
+      "description": "Allows constructing Guard Armories and crafting spears, pikes, slings, javelins, bucklers, and bone helms.",
       "category": "defense"
+    },
+    "fishing": {
+      "id": "fishing",
+      "name": "River Fishing",
+      "description": "Unlocks regional Fish expeditions to creeks and rivers for silver minnows, clay, and silt mud.",
+      "category": "survival"
+    },
+    "hunting": {
+      "id": "hunting",
+      "name": "Trail Hunting",
+      "description": "Unlocks regional Hunt expeditions for rich meat and beast bones.",
+      "category": "survival"
+    },
+    "scouting": {
+      "id": "scouting",
+      "name": "Regional Scouting",
+      "description": "Unlocks Scout expeditions to chart fog-of-war landmarks on the World Map.",
+      "category": "survival"
+    },
+    "capture": {
+      "id": "capture",
+      "name": "Animal Snaring & Capture",
+      "description": "Unlocks Capture expeditions yielding large food and bone hauls (foundational for future Animal Cages and tamed pets).",
+      "category": "survival"
+    },
+    "thieving": {
+      "id": "thieving",
+      "name": "Stealth Thieving",
+      "description": "Unlocks stealth-focused Thieve expeditions to pilfer treasure with lower hostility than open raids.",
+      "category": "defense"
+    },
+    "raiding": {
+      "id": "raiding",
+      "name": "Warren Raiding",
+      "description": "Unlocks armed Raid expeditions against ruins, hamlets, and keeps for big treasure hauls (raises Visibility and Hostility).",
+      "category": "defense"
+    },
+    "extortion": {
+      "id": "extortion",
+      "name": "Tribute Extortion",
+      "description": "Requires Crude Outsider Tongue. Unlocks Extort expeditions intimidating villages and caravans into paying tribute.",
+      "category": "diplomacy"
+    },
+    "weapon_traps": {
+      "id": "weapon_traps",
+      "name": "Spring-Spear Traps",
+      "description": "Unlocks high-damage piercing Weapon Traps inside tunnel chokepoints.",
+      "category": "defense"
+    },
+    "rock_fall_traps": {
+      "id": "rock_fall_traps",
+      "name": "Shale Deadfall Traps",
+      "description": "Unlocks AoE Rock Fall Traps that strike and stun invading raider squads.",
+      "category": "defense"
+    },
+    "net_traps": {
+      "id": "net_traps",
+      "name": "Bramble Net Traps",
+      "description": "Unlocks entangling Net Traps that delay raiders and amplify incoming damage by +35%.",
+      "category": "defense"
+    },
+    "written_records": {
+      "id": "written_records",
+      "name": "Wedge-Script Clay Records",
+      "description": "Unlocked by firing your first inscribed knowledge tablet at the Clayworks. Preserves tribal Facts as heirlooms and underpins future math and written lore.",
+      "category": "diplomacy"
     },
     "draconic_lore_1": {
       "id": "draconic_lore_1",

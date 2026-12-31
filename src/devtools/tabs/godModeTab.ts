@@ -8,9 +8,10 @@ import {
 } from '../../sim/breeding';
 import { stepSimulationMany } from '../../sim/engine';
 import { createEggEntity, sparkNotionIfMissing, unlockFactIfMissing } from '../../sim/factory';
+import { triggerForcedRaidForDev } from '../../sim/raids';
 import { addItemCount, syncCaveStockpiles } from '../../sim/resources';
 import { TICKS_PER_DAY } from '../../data/constants';
-import { Cave, EggLineageImprint, GameState, ItemId } from '../../types/state';
+import { Cave, EggLineageImprint, GameState, ItemId, RaiderFaction } from '../../types/state';
 
 type StashKind = 'grubs' | 'stone' | 'wood' | 'clay' | 'gold' | 'sweetroot' | 'vines';
 
@@ -244,6 +245,19 @@ function mountGodModeTab(container: HTMLElement, ctx: StudioContext): void {
         guard((s) => stepSimulationMany(s, TICKS_PER_DAY), 'Fast-forwarded 1 day.'), 'btn-primary'),
       ui.button('⏩ +3 Days', () =>
         guard((s) => stepSimulationMany(s, TICKS_PER_DAY * 3), 'Fast-forwarded 3 days.'))
+    ]),
+    ui.sub('Phase 3 Raid & Outsider Controls'),
+    el('div', { class: 'cf-chip-row' }, [
+      ui.button('👁 Toggle Revealed to Outsiders', () =>
+        guard((_s, cave) => {
+          cave.revealedToOutsiders = !cave.revealedToOutsiders;
+        }, 'Toggled cave.revealedToOutsiders.')),
+      ...(['adventurers', 'bandits', 'monsters', 'slavers', 'villagers'] as RaiderFaction[]).map((fac) =>
+        ui.button(`🚨 Spawn ${fac}`, () =>
+          guard((s) => {
+            triggerForcedRaidForDev(s, { faction: fac, immediate: true });
+          }, `Spawned immediate ${fac} raid!`), 'btn-danger')
+      )
     ]),
     ui.sub('Draconic Tablets'),
     el(

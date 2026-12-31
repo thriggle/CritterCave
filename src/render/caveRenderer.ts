@@ -376,6 +376,81 @@ export function renderCaveScene(
     drawCritterSprite(ctx, pos.x, pos.y, critter, isSelected, timeSec);
   }
 
+  // Active invading / retreating Raiders & floating combat/trap hit markers
+  for (const raid of Object.values(state.raids ?? {})) {
+    if (raid.caveId !== cave.id || raid.phase === 'warning') continue;
+    for (const r of raid.raiders) {
+      if (r.hp <= 0) continue;
+      const fromPos = r.location.nodeId === 'SURFACE' ? cave.surfacePos : cave.chambers[r.location.nodeId]?.pos;
+      if (!fromPos) continue;
+      let rx = fromPos.x;
+      let ry = fromPos.y;
+      if (r.location.movingToNodeId) {
+        const toPos = r.location.movingToNodeId === 'SURFACE' ? cave.surfacePos : cave.chambers[r.location.movingToNodeId]?.pos;
+        if (toPos) {
+          rx += (toPos.x - fromPos.x) * r.location.travelProgress;
+          ry += (toPos.y - fromPos.y) * r.location.travelProgress;
+        }
+      }
+      const offsetHash = (r.name.charCodeAt(r.name.length - 1) || 0) % 5;
+      rx += (offsetHash - 2) * 11;
+      ry += ((offsetHash % 2) * 2 - 1) * 12 + Math.sin(timeSec * 7 + offsetHash) * 2;
+
+      const factionColor: Record<string, string> = {
+        adventurers: '#d95d4c',
+        bandits: '#6b5344',
+        monsters: '#8a3e5e',
+        slavers: '#4c546e',
+        villagers: '#a85a2e'
+      };
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(rx, ry, 9, 0, Math.PI * 2);
+      ctx.fillStyle = factionColor[r.faction] ?? '#d95d4c';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = r.nettedTicks > 0 ? '#72dec2' : r.stunTicks > 0 ? '#ffd166' : '#ffe2e2';
+      ctx.stroke();
+
+      // Tiny crossed-blade / horn silhouette indicator
+      ctx.font = 'bold 10px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff';
+      ctx.fillText(
+        r.faction === 'monsters' ? 'B' : r.faction === 'slavers' ? 'S' : r.faction === 'villagers' ? 'V' : r.faction === 'bandits' ? 'X' : 'A',
+        rx,
+        ry + 3.5
+      );
+
+      // HP bar above raider
+      drawMiniProgressBar(ctx, rx - 12, ry - 15, 24, 3.5, (r.hp / Math.max(1, r.maxHp)) * 100, '#ff6b6b');
+      if (r.stolenEggIds.length > 0) {
+        ctx.fillStyle = '#fff1d0';
+        ctx.beginPath();
+        ctx.ellipse(rx + 9, ry + 2, 3.5, 4.5, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    for (const marker of raid.hitMarkers ?? []) {
+      const mPos = marker.nodeId === 'SURFACE' ? cave.surfacePos : cave.chambers[marker.nodeId]?.pos;
+      if (!mPos) continue;
+      const lifeLeft = Math.max(0, (marker.expiresTick - state.tick) / 24);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, lifeLeft * 1.4);
+      ctx.font = 'bold 11.5px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(15, 16, 22, 0.9)';
+      ctx.lineWidth = 3;
+      const fy = mPos.y - 36 - (1 - lifeLeft) * 20;
+      ctx.strokeText(marker.text, mPos.x, fy);
+      ctx.fillStyle = marker.color;
+      ctx.fillText(marker.text, mPos.x, fy);
+      ctx.restore();
+    }
+  }
+
   host.endWorldTransform();
 }
 
@@ -617,8 +692,40 @@ function drawCaveConnection(
       ctx.strokeStyle = '#e07a5f';
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.arc(mx, my, 5.2, 0, Math.PI * 2);
+      ctx.arc(mx - 6, my, 5.0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
+    }
+    if (conn.enhancements.includes('weapon_trap')) {
+      ctx.strokeStyle = '#e6eef8';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(mx + 1, my - 6);
+      ctx.lineTo(mx + 9, my + 4);
+      ctx.moveTo(mx + 9, my - 6);
+      ctx.lineTo(mx + 1, my + 4);
+      ctx.stroke();
+    }
+    if (conn.enhancements.includes('rock_fall_trap')) {
+      ctx.fillStyle = '#8d837a';
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 13);
+      ctx.lineTo(mx - 6, my - 5);
+      ctx.lineTo(mx + 6, my - 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (conn.enhancements.includes('net_trap')) {
+      ctx.strokeStyle = '#72dec2';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(mx - 6, my + 6);
+      ctx.lineTo(mx + 6, my + 12);
+      ctx.moveTo(mx + 6, my + 6);
+      ctx.lineTo(mx - 6, my + 12);
       ctx.stroke();
     }
   }

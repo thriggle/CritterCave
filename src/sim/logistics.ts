@@ -1,10 +1,12 @@
 import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../data/components';
 import {
+  CLAYWORKS_INSCRIBE_COST,
   FIRE_PIT_TICKS_PER_WOOD,
   FLOOR_CLUTTER_THRESHOLD,
   FLOOR_MAX_PENALTY,
   FLOOR_SPOIL_TICKS,
   LARGE_CHAMBER_SLOTS,
+  MAX_TRAPS_PER_TUNNEL,
   MAX_TUNNEL_LENGTH,
   SMALL_CHAMBER_SLOTS
 } from '../data/constants';
@@ -395,6 +397,8 @@ export function cancelOrDismantleSlot(
     slot.craftingItemId = null;
     slot.craftQueueCount = 0;
     slot.craftProgress = 0;
+    slot.inscribingFactId = null;
+    slot.inscribeProgress = 0;
     slot.deliveredMaterials = createEmptyInventory();
     slot.lit = false;
     slot.fuelBuffer = 0;
@@ -739,7 +743,6 @@ export function getCraftableItemsForComponent(
 ): ItemDefinition[] {
   return Object.values(ITEM_CATALOG).filter(
     (def) =>
-      def.category === 'equipment' &&
       def.craftCost &&
       Object.keys(def.craftCost).length > 0 &&
       (def.craftedAt ?? []).includes(componentType)
@@ -764,11 +767,13 @@ export function queueSlotEquipmentCraft(
   const def = getItemDef(itemId);
   if (
     !def ||
-    def.category !== 'equipment' ||
     !def.craftCost ||
     !(def.craftedAt ?? []).includes(slot.component)
   ) {
     return { ok: false, error: `${def?.name ?? itemId} cannot be crafted here.` };
+  }
+  if (slot.inscribingFactId) {
+    return { ok: false, error: 'Cancel or finish the active tablet inscription first.' };
   }
 
   if (def.requiredFact && !state.progression.facts.includes(def.requiredFact)) {
@@ -845,6 +850,84 @@ export function cancelSlotEquipmentCraft(
   return { ok: true };
 }
 
+export function queueClayworksTabletInscription(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number,
+  factId: string
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) return { ok: false, error: 'No active cave.' };
+  const chamber = cave.chambers[chamberId];
+  const slot = chamber?.slots[slotIndex];
+  if (!chamber || !chamber.excavated || !slot || slot.component !== 'clayworks' || slot.buildingComponent) {
+    return { ok: false, error: 'Built Clayworks kiln required.' };
+  }
+  if (!state.progression.facts.includes(factId)) {
+    return { ok: false, error: 'That Fact is not known yet.' };
+  }
+  if ((cave.inscribedTablets ?? []).some((t) => t.factId === factId)) {
+    return { ok: false, error: 'That Fact is already preserved on an inscribed clay tablet.' };
+  }
+  if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+    return { ok: false, error: 'Cancel or finish the active pottery batch before inscribing a tablet.' };
+  }
+
+  for (const [matId, reqAmt] of Object.entries(CLAYWORKS_INSCRIBE_COST)) {
+    const totalStock = getItemCount(cave.stockpiles, matId);
+    const reservedElsewhere = getReservedCaveMaterialCount(cave, matId, { chamberId, slotIndex });
+    const have = Math.max(0, totalStock - reservedElsewhere) + getItemCount(slot.deliveredMaterials, matId);
+    if (have < reqAmt) {
+      return {
+        ok: false,
+        error: `Need ${reqAmt} ${getItemDef(matId)?.name ?? matId} to press and fire a clay tablet (available: ${have}).`
+      };
+    }
+  }
+
+  slot.inscribingFactId = factId;
+  slot.inscribeProgress = 0;
+  slot.workProgress = 0;
+  syncCaveStockpiles(cave, state.critters);
+  addLog(state, 'info', `Queued cuneiform clay tablet inscription in ${chamber.name}.`);
+  return { ok: true };
+}
+
+export function cancelClayworksTabletInscription(
+  state: GameState,
+  chamberId: string,
+  slotIndex: number
+): { ok: true } | { ok: false; error: string } {
+  const cave = state.caves[state.activeCaveId];
+  const chamber = cave?.chambers[chamberId];
+  const slot = chamber?.slots[slotIndex];
+  if (!cave || !chamber || !slot || !slot.inscribingFactId) {
+    return { ok: false, error: 'No active tablet inscription on this slot.' };
+  }
+  addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
+  slot.deliveredMaterials = createEmptyInventory();
+  slot.inscribingFactId = null;
+  slot.inscribeProgress = 0;
+  slot.workProgress = 0;
+  syncCaveStockpiles(cave, state.critters);
+  return { ok: true };
+}
+
+export const TRAP_ENHANCEMENT_TYPES: EnhancementType[] = [
+  'pit_trap',
+  'weapon_trap',
+  'rock_fall_trap',
+  'net_trap'
+];
+
+export function isTrapEnhancement(enhancement: EnhancementType): boolean {
+  return TRAP_ENHANCEMENT_TYPES.includes(enhancement);
+}
+
+export function countTunnelTraps(enhancements: EnhancementType[]): number {
+  return enhancements.filter((e) => isTrapEnhancement(e)).length;
+}
+
 export function installConnectionEnhancement(
   state: GameState,
   connectionId: string,
@@ -857,6 +940,13 @@ export function installConnectionEnhancement(
 
   if (conn.enhancements.includes(enhancement)) {
     return { ok: false, error: 'This tunnel enhancement is already installed.' };
+  }
+
+  if (isTrapEnhancement(enhancement) && countTunnelTraps(conn.enhancements) >= MAX_TRAPS_PER_TUNNEL) {
+    return {
+      ok: false,
+      error: `Each tunnel can hold at most ${MAX_TRAPS_PER_TUNNEL} traps. Place additional traps in another chokepoint!`
+    };
   }
 
   const isSurfaceConn = conn.fromId === 'SURFACE' || conn.toId === 'SURFACE';
@@ -1369,21 +1459,19 @@ export function findCraftInputHaulTask(
 ): CritterHaulTask | null {
   const ch = cave.chambers[chamberId];
   const slot = ch?.slots[slotIndex];
-  if (
-    !ch ||
-    !slot ||
-    !slot.component ||
-    slot.buildingComponent ||
-    !slot.craftingItemId ||
-    (slot.craftQueueCount ?? 0) <= 0
-  ) {
+  if (!ch || !slot || !slot.component || slot.buildingComponent) {
     return null;
   }
 
-  const def = getItemDef(slot.craftingItemId);
-  if (!def?.craftCost) return null;
+  let requiredCost: Record<string, number> | undefined;
+  if (slot.component === 'clayworks' && slot.inscribingFactId) {
+    requiredCost = CLAYWORKS_INSCRIBE_COST as Record<string, number>;
+  } else if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+    requiredCost = getItemDef(slot.craftingItemId)?.craftCost;
+  }
+  if (!requiredCost) return null;
 
-  for (const [itemId, reqAmt] of Object.entries(def.craftCost)) {
+  for (const [itemId, reqAmt] of Object.entries(requiredCost)) {
     const missing = reqAmt - getItemCount(slot.deliveredMaterials, itemId);
     if (missing <= 0) continue;
 

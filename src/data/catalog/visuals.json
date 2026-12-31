@@ -277,6 +277,84 @@
       "spritePath": null,
       "anchorX": 0.5,
       "anchorY": 0.5
+    },
+    "clay_pottery": {
+      "id": "clay_pottery",
+      "category": "cargo",
+      "label": "Kiln-Fired Pottery",
+      "primaryColor": "#c46d4e",
+      "accentColor": "#f4c095",
+      "glowColor": "#e08b5a",
+      "glowRadius": 6,
+      "scale": 1.0,
+      "spritePath": null,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    "raider_adventurers": {
+      "id": "raider_adventurers",
+      "category": "archetype",
+      "label": "Adventurer Raider",
+      "primaryColor": "#d95d4c",
+      "accentColor": "#f2d492",
+      "glowColor": "#eb7d63",
+      "glowRadius": 6,
+      "scale": 1.05,
+      "spritePath": null,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    "raider_bandits": {
+      "id": "raider_bandits",
+      "category": "archetype",
+      "label": "Bandit Raider",
+      "primaryColor": "#635147",
+      "accentColor": "#c49a6c",
+      "glowColor": "#a87954",
+      "glowRadius": 4,
+      "scale": 1.0,
+      "spritePath": null,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    "raider_monsters": {
+      "id": "raider_monsters",
+      "category": "archetype",
+      "label": "Hungry Beast Raider",
+      "primaryColor": "#7a4457",
+      "accentColor": "#d88ca4",
+      "glowColor": "#a85675",
+      "glowRadius": 6,
+      "scale": 1.15,
+      "spritePath": null,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    "raider_slavers": {
+      "id": "raider_slavers",
+      "category": "archetype",
+      "label": "Egg-Hunter Slaver",
+      "primaryColor": "#4c546e",
+      "accentColor": "#e0b35c",
+      "glowColor": "#707ba3",
+      "glowRadius": 5,
+      "scale": 1.02,
+      "spritePath": null,
+      "anchorX": 0.5,
+      "anchorY": 0.5
+    },
+    "raider_villagers": {
+      "id": "raider_villagers",
+      "category": "archetype",
+      "label": "Angry Villager Militia",
+      "primaryColor": "#8f4e32",
+      "accentColor": "#ffbe5c",
+      "glowColor": "#ff9e42",
+      "glowRadius": 8,
+      "scale": 1.0,
+      "spritePath": null,
+      "anchorX": 0.5,
+      "anchorY": 0.5
     }
   }
 }

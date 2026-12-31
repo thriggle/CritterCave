@@ -1,4 +1,4 @@
-import { ForageChallenge } from '../../data/missions';
+import { ForageChallenge, RegionalMissionTableKey } from '../../data/missions';
 import {
   ALL_COGNITIVE_DOMAINS,
   ALL_FORAGE_CATEGORIES,
@@ -21,6 +21,7 @@ export function createMissionsTab(): StudioTab {
 function mountMissionsTab(container: HTMLElement, ctx: StudioContext): void {
   const { ui } = ctx;
   const el = ui.el;
+  let activeTableKey: 'gather' | RegionalMissionTableKey = 'gather';
   let selectedIdx = 0;
   let seed = 1337;
   const activeFilter = new Set<ForageCategoryTag>(ALL_FORAGE_CATEGORIES);
@@ -36,7 +37,11 @@ function mountMissionsTab(container: HTMLElement, ctx: StudioContext): void {
   const editorHost = el('div', { class: 'cf-list' });
   const mcHost = el('div', { class: 'cf-list' });
 
-  const table = (): ForageChallenge[] => ctx.draft.surfaceForageTable;
+  const table = (): ForageChallenge[] => {
+    if (activeTableKey === 'gather') return ctx.draft.surfaceForageTable;
+    if (!ctx.draft.missionTables[activeTableKey]) ctx.draft.missionTables[activeTableKey] = [];
+    return ctx.draft.missionTables[activeTableKey];
+  };
 
   const edited = (): void => {
     ctx.onCatalogEdited();
@@ -45,8 +50,24 @@ function mountMissionsTab(container: HTMLElement, ctx: StudioContext): void {
 
   const renderList = (): void => {
     const tot = table().reduce((s, o) => s + Math.max(0, o.weight), 0);
+    const tableOptions: Array<{ value: string; label: string }> = [
+      { value: 'gather', label: 'Gather (surfaceForageTable)' },
+      { value: 'fish', label: 'Fish' },
+      { value: 'hunt', label: 'Hunt' },
+      { value: 'scout', label: 'Scout' },
+      { value: 'capture', label: 'Capture' },
+      { value: 'thieve', label: 'Thieve' },
+      { value: 'raid', label: 'Raid' },
+      { value: 'extort', label: 'Extort' }
+    ];
     listHost.replaceChildren(
-      el('div', { class: 'cf-card-title', text: 'SURFACE_FORAGE_TABLE (Challenges)' }),
+      ui.selectField('Mission Table', activeTableKey, tableOptions, (v) => {
+        activeTableKey = v as 'gather' | RegionalMissionTableKey;
+        selectedIdx = 0;
+        renderList();
+        renderEditor();
+      }),
+      el('div', { class: 'cf-card-title', text: `${activeTableKey.toUpperCase()} Challenges` }),
       ...table().map((o, idx) =>
         el(
           'button',

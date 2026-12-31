@@ -12,7 +12,8 @@ export type NotionTriggerType =
   | 'foraged_wood'
   | 'foraged_vines'
   | 'combat_scratch'
-  | 'shaman_succession';
+  | 'shaman_succession'
+  | 'raid_repelled';
 
 export interface NotionTraitWeights {
   imagination?: number;

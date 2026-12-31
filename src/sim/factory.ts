@@ -329,6 +329,7 @@ export function createTitleGameState(seed = 133742): GameState {
     critters: {},
     eggs: {},
     missions: {},
+    raids: {},
     progression: {
       notions: [],
       activeIdeas: {},
@@ -412,6 +413,7 @@ export function createCritterEntity(
     health?: number;
     scaleColor?: string;
     size?: number;
+    birthTick?: number;
     sex?: CritterSex;
     sexCycleProgress?: number;
     isFoundingShaman?: boolean;
@@ -462,6 +464,7 @@ export function createCritterEntity(
     maxNotions: DEFAULT_MAX_NOTIONS,
     notionsSparked: 0,
     size: params.size ?? (isHatchling ? HATCHLING_START_SIZE : 1.0),
+    birthTick: params.birthTick ?? state.tick,
     scaleColor: params.scaleColor ?? '#89cf88',
     needs: {
       hunger: 58,
@@ -552,6 +555,7 @@ export interface Day1InitOptions {
   emergencyEscaped: boolean;
   lineage?: LineageState;
   retainedAncestralFact?: string | null;
+  retainedInscribedFacts?: string[];
   enableTutorial?: boolean;
 }
 
@@ -590,6 +594,14 @@ export function initializeDay1CaveState(
 
   for (const ancestralFact of lineage.ancestralFacts) {
     unlockFactIfMissing(state, ancestralFact);
+  }
+  if (options.retainedInscribedFacts && options.retainedInscribedFacts.length > 0) {
+    for (const factId of options.retainedInscribedFacts) {
+      if (!lineage.ancestralFacts.includes(factId)) {
+        lineage.ancestralFacts.push(factId);
+      }
+      unlockFactIfMissing(state, factId);
+    }
   }
 
   const caveId = 'cave_main';
@@ -644,6 +656,10 @@ export function initializeDay1CaveState(
     autoForageThresholdDays: DEFAULT_AUTO_FORAGE_THRESHOLD_DAYS,
     foodReserveDays: 3,
     breedingEnabled: true,
+    revealedToOutsiders: false,
+    lastRaidCheckDay: 0,
+    lastRaidDay: -99,
+    inscribedTablets: [],
     activeModifiers: [],
     foodLedger: {
       producedToday: 0,
@@ -719,6 +735,10 @@ export function initializeDay1CaveState(
       }
       case 'draconic_tablet': {
         state.progression.tablets['tablet_1'] = { found: true, decodedProgress: 0 };
+        break;
+      }
+      case 'inscribed_tablet': {
+        // Inscribed facts are already merged via options.retainedInscribedFacts when carried from a fallen cave
         break;
       }
       case 'grub_spores': {

@@ -77,6 +77,7 @@ function validateCatalogPayload(raw: unknown): {
     'tablets',
     'baselineDay1Facts',
     'surfaceForageTable',
+    'missionTables',
     'incubationRules',
     'visuals'
   ] as const;
@@ -179,6 +180,7 @@ function critterForgeCatalogDevPlugin(): Plugin {
               tablets: progressionFile.tablets,
               baselineDay1Facts: progressionFile.baselineDay1Facts,
               surfaceForageTable: missionsFile.surfaceForageTable,
+              missionTables: missionsFile.missionTables ?? {},
               incubationRules: incubationFile.incubationRules,
               visuals: visualsFile.visuals
             });
@@ -242,9 +244,11 @@ function critterForgeCatalogDevPlugin(): Plugin {
               savedFiles.push('src/data/catalog/progression.json');
             }
 
-            if (payload.surfaceForageTable !== undefined) {
+            if (payload.surfaceForageTable !== undefined || payload.missionTables !== undefined) {
+              const current = await readJsonFile(CATALOG_FILES.missions);
               await writePrettyJsonFile(CATALOG_FILES.missions, {
-                surfaceForageTable: payload.surfaceForageTable
+                surfaceForageTable: payload.surfaceForageTable ?? current.surfaceForageTable,
+                missionTables: payload.missionTables ?? current.missionTables ?? {}
               });
               savedFiles.push('src/data/catalog/missions.json');
             }

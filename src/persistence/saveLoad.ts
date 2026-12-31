@@ -89,6 +89,10 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     return { ok: false, error: 'Corrupted or missing core GameState entity maps.' };
   }
 
+  if (state.raids !== undefined && !isPlainObject(state.raids)) {
+    return { ok: false, error: 'Corrupted state.raids entity map.' };
+  }
+
   if (!Array.isArray(state.pendingEvents) || !Array.isArray(state.eventLog)) {
     return { ok: false, error: 'Invalid pendingEvents or eventLog arrays.' };
   }
@@ -180,12 +184,24 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     if (critter.maxNotions !== undefined && (!isFiniteNumber(critter.maxNotions) || critter.maxNotions < 1)) {
       return { ok: false, error: `Critter '${critterId}' has invalid maxNotions.` };
     }
+    if (critter.birthTick !== undefined && (!isFiniteNumber(critter.birthTick) || critter.birthTick < 0)) {
+      return { ok: false, error: `Critter '${critterId}' has invalid birthTick.` };
+    }
   }
 
   const cleanClone: SaveFile = JSON.parse(JSON.stringify(raw));
+  if (!isPlainObject(cleanClone.state.raids)) {
+    cleanClone.state.raids = {};
+  }
   for (const cave of Object.values(cleanClone.state.caves)) {
     if (!Array.isArray(cave.notionTransfers)) {
       cave.notionTransfers = [];
+    }
+    if (!Array.isArray(cave.inscribedTablets)) {
+      cave.inscribedTablets = [];
+    }
+    if (typeof cave.revealedToOutsiders !== 'boolean') {
+      cave.revealedToOutsiders = false;
     }
   }
   for (const critter of Object.values(cleanClone.state.critters)) {
@@ -194,6 +210,9 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     }
     if (typeof critter.maxNotions !== 'number' || !Number.isFinite(critter.maxNotions) || critter.maxNotions < 1) {
       critter.maxNotions = DEFAULT_MAX_NOTIONS;
+    }
+    if (typeof critter.birthTick !== 'number' || !Number.isFinite(critter.birthTick) || critter.birthTick < 0) {
+      critter.birthTick = 0;
     }
   }
   return { ok: true, saveFile: cleanClone };

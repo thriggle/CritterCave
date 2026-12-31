@@ -156,8 +156,8 @@ describe('Save/Load Persistence & Schema Validation', () => {
     expect(imported.saveFile.state.progression.siftedNotionIds).toEqual(['flawed_rock_soup']);
   });
 
-  it('round-trips SAVE_VERSION = 3 gravid females, donorSnapshots, and 12-domain maps', () => {
-    expect(SAVE_VERSION).toBe(3);
+  it('round-trips SAVE_VERSION = 4 gravid females, donorSnapshots, and 12-domain maps', () => {
+    expect(SAVE_VERSION).toBe(4);
     const started = startQuickStartDay1(createTitleGameState(8899), ['trapped_critter']);
     expect(started.ok).toBe(true);
     if (!started.ok) return;
@@ -172,7 +172,7 @@ describe('Save/Load Persistence & Schema Validation', () => {
     const imported = importSave(exportSave(state));
     expect(imported.ok).toBe(true);
     if (!imported.ok) return;
-    expect(imported.saveFile.saveVersion).toBe(3);
+    expect(imported.saveFile.saveVersion).toBe(4);
     expect(imported.saveFile.state).toEqual(state);
   });
 
@@ -216,12 +216,13 @@ describe('Save/Load Persistence & Schema Validation', () => {
     expect(imported.saveFile.state.critters[worker.id].notions).toEqual(worker.notions);
     expect(imported.saveFile.state.caves[cave.id].notionTransfers).toEqual(cave.notionTransfers);
 
-    // Verify legacy saves missing notions, maxNotions, and notionTransfers default cleanly
+    // Verify legacy saves missing notions, maxNotions, birthTick, and notionTransfers default cleanly
     const legacyRaw = JSON.parse(exportSave(state));
     delete legacyRaw.state.caves[cave.id].notionTransfers;
     for (const critter of Object.values(legacyRaw.state.critters) as Array<Record<string, unknown>>) {
       delete critter.notions;
       delete critter.maxNotions;
+      delete critter.birthTick;
     }
     const legacyImported = importSave(JSON.stringify(legacyRaw));
     expect(legacyImported.ok).toBe(true);
@@ -230,6 +231,12 @@ describe('Save/Load Persistence & Schema Validation', () => {
     for (const critter of Object.values(legacyImported.saveFile.state.critters)) {
       expect(critter.notions).toEqual([]);
       expect(critter.maxNotions).toBe(3);
+      expect(critter.birthTick).toBe(0);
     }
+
+    // Invalid negative birthTick is rejected
+    legacyRaw.state.critters[worker.id].birthTick = -5;
+    const badBirth = importSave(JSON.stringify(legacyRaw));
+    expect(badBirth.ok).toBe(false);
   });
 });

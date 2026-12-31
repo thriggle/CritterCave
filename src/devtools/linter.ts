@@ -137,10 +137,18 @@ const SYSTEMIC_FACT_HOOKS: Record<string, string> = {
   shell_heraldry: 'Lineage Imprint & Scale-Cycle Reveal',
   shaman_regalia: 'Workshop Apprentice Seat & Totem Regalia',
   large_chambers: '3-Slot Large Chambers & Expansion',
-  crude_language: 'Cave Guest Bargaining (Phase 4)',
+  crude_language: 'Extortion, Raid Parley & Cave Guest Bargaining',
   shaman_workshop: "Shaman's Workshop Sanctum",
   draconic_lore_1: 'Draconic Rite I (Endgame Lore)',
-  draconic_lore_2: 'Draconic Rite II (Endgame Lore)'
+  draconic_lore_2: 'Draconic Rite II (Endgame Lore)',
+  fishing: 'Regional Fish Expeditions',
+  hunting: 'Regional Hunt Expeditions',
+  scouting: 'Regional Scout Expeditions (Fog-of-War)',
+  capture: 'Regional Capture Expeditions',
+  thieving: 'Regional Stealth Thieve Expeditions',
+  raiding: 'Regional Armed Raid Expeditions',
+  extortion: 'Regional Tribute Extort Expeditions',
+  written_records: 'Clayworks Cuneiform Tablet Records'
 };
 
 export function normalizeTabletsMap(
@@ -641,6 +649,10 @@ export function lintProgressionDag(input: ProgressionLintInput): ProgressionDagL
   }
   for (const t of Object.values(tabletsMap)) {
     if (t.unlocksFactId) unlockedBySomething.add(t.unlocksFactId);
+  }
+  // Clayworks cuneiform tablet inscription unlocks written_records
+  if (input.components['clayworks'] && input.facts['written_records']) {
+    unlockedBySomething.add('written_records');
   }
 
   for (const fact of Object.values(input.facts)) {
