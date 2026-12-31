@@ -6,6 +6,7 @@ import {
   GRUB_SPORES_BONUS_GRUBS
 } from '../src/data/constants';
 import { stepSimulationMany } from '../src/sim/engine';
+import { moveCritterToward } from '../src/sim/needs';
 import { getChamberSmokeWorkMultiplier, stepCaveEnvironment } from '../src/sim/environment';
 import { createEggEntity, createTitleGameState, sparkNotionIfMissing } from '../src/sim/factory';
 import { moveEggToChamber, toggleEggNestAutoGather } from '../src/sim/incubation';
@@ -1848,5 +1849,90 @@ describe('Per-Critter Notion Inventories & Workshop Transfer System', () => {
 
     // Direct sparkNotionForCritter remains usable for tests and God Mode
     expect(sparkNotionForCritter(state, shaman, 'clayworks', 'observation')).toBe(true);
+  });
+});
+
+describe('Ration Fetching & Tunnel Movement', () => {
+  it('stops cleanly at intermediate nodes instead of ping-ponging mid-tunnel while fetching rations', () => {
+    const start = startQuickStartDay1(createTitleGameState(9970), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const starter = cave.chambers['chamber_starter'];
+    starter.slots[0].component = 'cache';
+    starter.slots[0].stored = { grubs: 20, meat: 10 };
+
+    // Topology: starter (food) -- middle (empty) -- warren (food) -- quartz (food)
+    const middle = makeBuiltChamber(state, 'chamber_starter', { x: 460, y: 310 }, [null]);
+    const warren = makeBuiltChamber(state, middle.id, { x: 570, y: 310 }, ['cache']);
+    warren.slots[0].stored = { grubs: 10, meat: 5 };
+    const quartz = makeBuiltChamber(state, warren.id, { x: 680, y: 310 }, ['cache']);
+    quartz.slots[0].stored = { grubs: 10 };
+
+    const workers = Object.values(state.critters);
+    const critterA = workers[0];
+    const critterB = workers[1];
+
+    // Direct moveCritterToward check: landing on an intermediate node yields movingToChamberId === null
+    // so callers can re-evaluate goals before starting the next hop.
+    critterA.location = {
+      chamberId: warren.id,
+      movingToChamberId: quartz.id,
+      pathQueue: [],
+      travelProgress: 0.99
+    };
+    expect(moveCritterToward(cave, critterA, warren.id)).toBe(false);
+    expect(critterA.location.chamberId).toBe(quartz.id);
+    expect(critterA.location.movingToChamberId).toBeNull();
+    expect(critterA.location.pathQueue).toEqual([]);
+    expect(critterA.location.travelProgress).toBe(0);
+    expect(moveCritterToward(cave, critterA, quartz.id)).toBe(true);
+
+    // Case 1: Starving critter mid-tunnel between two stocked chambers (warren <-> quartz)
+    critterA.location = {
+      chamberId: warren.id,
+      movingToChamberId: quartz.id,
+      pathQueue: [],
+      travelProgress: 0.315
+    };
+    critterA.needs.hunger = 0;
+    critterA.needs.energy = 60;
+    critterA.needs.health = 78;
+    critterA.carriedRations = [];
+    critterA.preferredFoodTags = ['fruit', 'herbs'];
+    critterA.requiredFoodTags = [];
+    critterA.activity = 'fetching_rations';
+    critterA.starvingAlerted = true;
+
+    // Case 2: Starving critter leaving a stocked chamber toward an empty connector with a
+    // tied preferred-food cache 2 hops away (starter -- middle -- warren)
+    critterB.location = {
+      chamberId: warren.id,
+      movingToChamberId: middle.id,
+      pathQueue: [starter.id],
+      travelProgress: 0.045
+    };
+    critterB.needs.hunger = 0;
+    critterB.needs.energy = 60;
+    critterB.needs.health = 84;
+    critterB.carriedRations = [];
+    critterB.preferredFoodTags = ['meat', 'bugs'];
+    critterB.requiredFoodTags = [];
+    critterB.activity = 'fetching_rations';
+    critterB.starvingAlerted = true;
+
+    stepSimulationMany(state, 60);
+
+    expect(critterA.needs.hunger).toBeGreaterThan(30);
+    expect(critterA.starvingAlerted).toBe(false);
+    expect(critterA.activity).not.toBe('fetching_rations');
+    expect(critterA.location.chamberId).toBe(quartz.id);
+
+    expect(critterB.needs.hunger).toBeGreaterThan(30);
+    expect(critterB.starvingAlerted).toBe(false);
+    expect(critterB.activity).not.toBe('fetching_rations');
+    expect(critterB.location.chamberId).toBe(starter.id);
   });
 });
