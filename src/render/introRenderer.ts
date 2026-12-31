@@ -13,9 +13,13 @@ import { Critter, IntroState } from '../types/state';
 import { CanvasHost } from './canvasHost';
 import { drawCritterSprite } from './caveRenderer';
 
-export function hitTestIntroNode(intro: IntroState, worldPos: Point2D): string | null {
+export function hitTestIntroNode(
+  intro: IntroState,
+  worldPos: Point2D,
+  hitPaddingWorld = 0
+): string | null {
   let bestId: string | null = null;
-  let bestDist = 48;
+  let bestDist = 48 + hitPaddingWorld;
   for (const node of Object.values(intro.nodes)) {
     const d = distance2D(node.pos, worldPos);
     if (d <= bestDist) {

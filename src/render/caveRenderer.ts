@@ -206,25 +206,26 @@ export function getCritterWorldPosition(cave: Cave, critter: Critter): Point2D |
 export function hitTestCaveScene(
   cave: Cave,
   critters: Record<string, Critter>,
-  worldPos: Point2D
+  worldPos: Point2D,
+  hitPaddingWorld = 0
 ): { type: SelectableEntityType; id: string } | null {
   // 1. Living visible critters
   for (const critter of Object.values(critters)) {
     if (critter.caveId !== cave.id || critter.needs.health <= 0) continue;
     const pos = getCritterWorldPosition(cave, critter);
-    if (pos && distance2D(pos, worldPos) <= 16) {
+    if (pos && distance2D(pos, worldPos) <= 16 + hitPaddingWorld) {
       return { type: 'critter', id: critter.id };
     }
   }
 
   // 2. Surface entrance node
-  if (distance2D(cave.surfacePos, worldPos) <= 36) {
+  if (distance2D(cave.surfacePos, worldPos) <= 36 + hitPaddingWorld) {
     return { type: 'surface', id: 'SURFACE' };
   }
 
   // 3. Chambers
   for (const ch of Object.values(cave.chambers)) {
-    const hitRadius = ch.size === 'large' ? 56 : 42;
+    const hitRadius = (ch.size === 'large' ? 56 : 42) + hitPaddingWorld;
     if (distance2D(ch.pos, worldPos) <= hitRadius) {
       return { type: 'chamber', id: ch.id };
     }
@@ -233,7 +234,7 @@ export function hitTestCaveScene(
   // 4. Sensed / Revealed Geological Pockets
   for (const pocket of Object.values(cave.pockets)) {
     if (pocket.visibility === 'hidden' || pocket.visibility === 'excavated') continue;
-    if (distance2D(pocket.pos, worldPos) <= 32) {
+    if (distance2D(pocket.pos, worldPos) <= 32 + hitPaddingWorld) {
       return { type: 'pocket', id: pocket.id };
     }
   }
@@ -250,7 +251,7 @@ export function hitTestCaveScene(
       Math.min(0.85, ((worldPos.x - a.x) * (b.x - a.x) + (worldPos.y - a.y) * (b.y - a.y)) / segLen2)
     );
     const proj = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
-    if (distance2D(proj, worldPos) <= 12) {
+    if (distance2D(proj, worldPos) <= 12 + hitPaddingWorld) {
       return { type: 'connection', id: conn.id };
     }
   }

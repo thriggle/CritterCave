@@ -1,10 +1,15 @@
 import {
   DEFAULT_INTRO_CARRY_CAPACITY,
   DEFAULT_INTRO_MAX_TURNS,
+  DEFAULT_INTRO_QUICKSTART_POINTS,
   EMERGENCY_ESCAPE_SINGE_DAMAGE,
   INTRO_TRAVEL_PROGRESS_PER_SECOND
 } from '../data/constants';
-import { createBurningVillageGraph, INTRO_LOOT_CATALOG } from '../data/introMap';
+import {
+  createBurningVillageGraph,
+  getIntroLootPointCost,
+  INTRO_LOOT_CATALOG
+} from '../data/introMap';
 import { BASELINE_DAY1_FACTS } from '../data/progression';
 import {
   Cave,
@@ -368,18 +373,18 @@ export function startQuickStartDay1(
   baseState: GameState,
   selectedLoot: IntroLootId[]
 ): { ok: true; state: GameState } | { ok: false; error: string } {
-  let slots = 0;
+  let points = 0;
   let rescued = 0;
   for (const id of selectedLoot) {
     const def = INTRO_LOOT_CATALOG[id];
-    slots += def.slotCost;
+    points += getIntroLootPointCost(def);
     if (id === 'trapped_critter') rescued += 1;
   }
 
-  if (slots > DEFAULT_INTRO_CARRY_CAPACITY) {
+  if (points > DEFAULT_INTRO_QUICKSTART_POINTS) {
     return {
       ok: false,
-      error: `Selected items require ${slots} slots (limit is ${DEFAULT_INTRO_CARRY_CAPACITY}).`
+      error: `Selected items require ${points} points (limit is ${DEFAULT_INTRO_QUICKSTART_POINTS}).`
     };
   }
 

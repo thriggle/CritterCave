@@ -1,6 +1,11 @@
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../data/constants';
 import { Point2D } from '../sim/graph';
 
+export const MIN_CAMERA_SCALE = 0.45;
+export const MAX_CAMERA_SCALE = 2.5;
+export const DRAG_DEADZONE_PX = 8;
+export const MOBILE_BREAKPOINT_PX = 900;
+
 export interface CameraState {
   offsetX: number;
   offsetY: number;
@@ -8,9 +13,123 @@ export interface CameraState {
 }
 
 export interface CanvasHostCallbacks {
-  onWorldClick: (worldPos: Point2D, screenPos: Point2D) => void;
+  onWorldClick: (worldPos: Point2D, screenPos: Point2D, pointerType?: string) => void;
   onWorldHover: (worldPos: Point2D) => void;
   onRightClick?: () => void;
+}
+
+export function clampCameraScale(scale: number): number {
+  return Math.max(MIN_CAMERA_SCALE, Math.min(MAX_CAMERA_SCALE, scale));
+}
+
+export function clampCameraPan(
+  camera: CameraState,
+  viewportW: number,
+  viewportH: number,
+  worldW: number,
+  worldH: number
+): CameraState {
+  const marginX = Math.min(120, viewportW * 0.3);
+  const marginY = Math.min(120, viewportH * 0.3);
+  const scaledW = worldW * camera.scale;
+  const scaledH = worldH * camera.scale;
+  const minOffsetX = marginX - scaledW;
+  const maxOffsetX = viewportW - marginX;
+  const minOffsetY = marginY - scaledH;
+  const maxOffsetY = viewportH - marginY;
+  return {
+    scale: camera.scale,
+    offsetX: Math.max(minOffsetX, Math.min(maxOffsetX, camera.offsetX)),
+    offsetY: Math.max(minOffsetY, Math.min(maxOffsetY, camera.offsetY))
+  };
+}
+
+export function computePinchCameraUpdate(
+  camera: CameraState,
+  prevA: Point2D,
+  prevB: Point2D,
+  nextA: Point2D,
+  nextB: Point2D
+): CameraState {
+  const prevMidX = (prevA.x + prevB.x) * 0.5;
+  const prevMidY = (prevA.y + prevB.y) * 0.5;
+  const nextMidX = (nextA.x + nextB.x) * 0.5;
+  const nextMidY = (nextA.y + nextB.y) * 0.5;
+
+  const prevDist = Math.hypot(prevB.x - prevA.x, prevB.y - prevA.y);
+  const nextDist = Math.hypot(nextB.x - nextA.x, nextB.y - nextA.y);
+
+  const worldMidX = (prevMidX - camera.offsetX) / camera.scale;
+  const worldMidY = (prevMidY - camera.offsetY) / camera.scale;
+
+  const nextScale =
+    prevDist > 1 && nextDist > 1
+      ? clampCameraScale(camera.scale * (nextDist / prevDist))
+      : camera.scale;
+
+  return {
+    scale: nextScale,
+    offsetX: nextMidX - worldMidX * nextScale,
+    offsetY: nextMidY - worldMidY * nextScale
+  };
+}
+
+export function computeFitCamera(
+  viewportW: number,
+  viewportH: number,
+  worldW: number,
+  worldH: number
+): CameraState {
+  if (viewportW < MOBILE_BREAKPOINT_PX) {
+    const usableW = Math.max(280, viewportW);
+    const usableH = Math.max(180, viewportH - 140);
+    const scale = Math.max(MIN_CAMERA_SCALE, Math.min(1.8, Math.min(usableW / worldW, usableH / worldH) * 0.96));
+    return {
+      scale,
+      offsetX: (usableW - worldW * scale) * 0.5,
+      offsetY: (usableH - worldH * scale) * 0.5 + 84
+    };
+  }
+
+  // Desktop (>= 900px): leave gentle breathing room for top HUD & right inspector drawer
+  const usableW = Math.max(300, viewportW - 330);
+  const usableH = Math.max(220, viewportH - 130);
+  const scale = Math.max(MIN_CAMERA_SCALE, Math.min(1.5, Math.min(usableW / worldW, usableH / worldH) * 0.96));
+  return {
+    scale,
+    offsetX: (usableW - worldW * scale) * 0.5 + 18,
+    offsetY: (usableH - worldH * scale) * 0.5 + 62
+  };
+}
+
+export function computeFocusCamera(
+  viewportW: number,
+  viewportH: number,
+  worldW: number,
+  worldH: number,
+  wx: number,
+  wy: number,
+  minScale: number,
+  currentScale: number
+): CameraState {
+  const scale = clampCameraScale(Math.max(minScale, currentScale));
+  const centerX =
+    viewportW >= MOBILE_BREAKPOINT_PX ? (viewportW - 330) * 0.5 + 18 : viewportW * 0.5;
+  const centerY =
+    viewportW >= MOBILE_BREAKPOINT_PX
+      ? (viewportH - 130) * 0.5 + 62
+      : 98 + Math.max(120, viewportH - 160) * 0.5;
+  return clampCameraPan(
+    {
+      scale,
+      offsetX: centerX - wx * scale,
+      offsetY: centerY - wy * scale
+    },
+    viewportW,
+    viewportH,
+    worldW,
+    worldH
+  );
 }
 
 export class CanvasHost {
@@ -22,7 +141,13 @@ export class CanvasHost {
   public camera: CameraState = { offsetX: 0, offsetY: 0, scale: 1 };
   public hoverWorldPos: Point2D = { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2 };
 
-  private isDragging = false;
+  private worldW = WORLD_WIDTH;
+  private worldH = WORLD_HEIGHT;
+  private activePointers = new Map<number, Point2D>();
+  private primaryPointerId: number | null = null;
+  private downPointerType = 'mouse';
+  private downButton = 0;
+  private pinchActive = false;
   private dragMoved = false;
   private dragStartX = 0;
   private dragStartY = 0;
@@ -54,16 +179,33 @@ export class CanvasHost {
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
+
+    this.camera = clampCameraPan(this.camera, this.width, this.height, this.worldW, this.worldH);
   };
 
   public fitWorld(worldW = WORLD_WIDTH, worldH = WORLD_HEIGHT): void {
-    // Leave gentle breathing room for top HUD & right inspector drawer
-    const usableW = Math.max(300, this.width - 330);
-    const usableH = Math.max(220, this.height - 130);
-    const scale = Math.min(usableW / worldW, usableH / worldH) * 0.96;
-    this.camera.scale = Math.max(0.45, Math.min(1.5, scale));
-    this.camera.offsetX = (usableW - worldW * this.camera.scale) * 0.5 + 18;
-    this.camera.offsetY = (usableH - worldH * this.camera.scale) * 0.5 + 62;
+    this.worldW = worldW;
+    this.worldH = worldH;
+    this.camera = clampCameraPan(
+      computeFitCamera(this.width, this.height, worldW, worldH),
+      this.width,
+      this.height,
+      worldW,
+      worldH
+    );
+  }
+
+  public focusWorldPoint(wx: number, wy: number, minScale = 0.78): void {
+    this.camera = computeFocusCamera(
+      this.width,
+      this.height,
+      this.worldW,
+      this.worldH,
+      wx,
+      wy,
+      minScale,
+      this.camera.scale
+    );
   }
 
   public screenToWorld(sx: number, sy: number): Point2D {
@@ -92,6 +234,14 @@ export class CanvasHost {
     this.ctx.restore();
   }
 
+  private toLocalPoint(e: PointerEvent | WheelEvent): Point2D {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top
+    };
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', () => {
       this.handleResize();
@@ -102,64 +252,148 @@ export class CanvasHost {
       this.callbacks.onRightClick?.();
     });
 
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 && e.button !== 1) return;
-      this.isDragging = true;
-      this.dragMoved = false;
-      this.dragStartX = e.clientX;
-      this.dragStartY = e.clientY;
-      this.camStartX = this.camera.offsetX;
-      this.camStartY = this.camera.offsetY;
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+
+      const pt = this.toLocalPoint(e);
+      try {
+        this.canvas.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable for synthetic events
+      }
+
+      this.activePointers.set(e.pointerId, pt);
+
+      if (this.activePointers.size === 1) {
+        this.primaryPointerId = e.pointerId;
+        this.downPointerType = e.pointerType || 'mouse';
+        this.downButton = e.button;
+        this.pinchActive = false;
+        this.dragMoved = false;
+        this.dragStartX = pt.x;
+        this.dragStartY = pt.y;
+        this.camStartX = this.camera.offsetX;
+        this.camStartY = this.camera.offsetY;
+      } else {
+        this.pinchActive = true;
+        this.dragMoved = true;
+      }
     });
 
-    window.addEventListener('mousemove', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      this.hoverWorldPos = this.screenToWorld(sx, sy);
+    this.canvas.addEventListener('pointermove', (e) => {
+      const pt = this.toLocalPoint(e);
+      this.hoverWorldPos = this.screenToWorld(pt.x, pt.y);
       this.callbacks.onWorldHover(this.hoverWorldPos);
 
-      if (!this.isDragging) return;
-      const dx = e.clientX - this.dragStartX;
-      const dy = e.clientY - this.dragStartY;
-      if (Math.hypot(dx, dy) > 5) {
+      if (!this.activePointers.has(e.pointerId)) return;
+
+      if (this.activePointers.size >= 2) {
+        const entries = Array.from(this.activePointers.entries());
+        const [idA, prevA] = entries[0];
+        const [idB, prevB] = entries[1];
+        this.activePointers.set(e.pointerId, pt);
+        const nextA = this.activePointers.get(idA)!;
+        const nextB = this.activePointers.get(idB)!;
+
+        this.camera = clampCameraPan(
+          computePinchCameraUpdate(this.camera, prevA, prevB, nextA, nextB),
+          this.width,
+          this.height,
+          this.worldW,
+          this.worldH
+        );
+        this.pinchActive = true;
+        this.dragMoved = true;
+        return;
+      }
+
+      this.activePointers.set(e.pointerId, pt);
+      if (e.pointerId !== this.primaryPointerId) return;
+
+      const dx = pt.x - this.dragStartX;
+      const dy = pt.y - this.dragStartY;
+      if (!this.dragMoved && Math.hypot(dx, dy) > DRAG_DEADZONE_PX) {
         this.dragMoved = true;
       }
       if (this.dragMoved) {
-        this.camera.offsetX = this.camStartX + dx;
-        this.camera.offsetY = this.camStartY + dy;
+        this.camera = clampCameraPan(
+          {
+            scale: this.camera.scale,
+            offsetX: this.camStartX + dx,
+            offsetY: this.camStartY + dy
+          },
+          this.width,
+          this.height,
+          this.worldW,
+          this.worldH
+        );
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
-      if (!this.isDragging) return;
-      const wasDrag = this.dragMoved;
-      this.isDragging = false;
-      this.dragMoved = false;
-
-      if (!wasDrag && e.button === 0) {
-        const rect = this.canvas.getBoundingClientRect();
-        const sx = e.clientX - rect.left;
-        const sy = e.clientY - rect.top;
-        const worldPos = this.screenToWorld(sx, sy);
-        this.callbacks.onWorldClick(worldPos, { x: sx, y: sy });
+    const handlePointerEnd = (e: PointerEvent): void => {
+      if (this.canvas.hasPointerCapture?.(e.pointerId)) {
+        try {
+          this.canvas.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore release errors
+        }
       }
-    });
+      if (!this.activePointers.has(e.pointerId)) return;
+
+      const pt = this.toLocalPoint(e);
+      const isTap =
+        e.type === 'pointerup' &&
+        this.activePointers.size === 1 &&
+        !this.pinchActive &&
+        !this.dragMoved &&
+        e.pointerId === this.primaryPointerId &&
+        (this.downPointerType !== 'mouse' || this.downButton === 0);
+
+      this.activePointers.delete(e.pointerId);
+
+      if (this.activePointers.size === 1) {
+        const [remainingId, remainingPt] = Array.from(this.activePointers.entries())[0];
+        this.primaryPointerId = remainingId;
+        this.dragStartX = remainingPt.x;
+        this.dragStartY = remainingPt.y;
+        this.camStartX = this.camera.offsetX;
+        this.camStartY = this.camera.offsetY;
+        this.pinchActive = true;
+      } else if (this.activePointers.size === 0) {
+        this.primaryPointerId = null;
+        this.pinchActive = false;
+        this.dragMoved = false;
+      }
+
+      if (isTap) {
+        const worldPos = this.screenToWorld(pt.x, pt.y);
+        this.callbacks.onWorldClick(worldPos, pt, this.downPointerType);
+      }
+    };
+
+    this.canvas.addEventListener('pointerup', handlePointerEnd);
+    this.canvas.addEventListener('pointercancel', handlePointerEnd);
 
     this.canvas.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
-        const rect = this.canvas.getBoundingClientRect();
-        const sx = e.clientX - rect.left;
-        const sy = e.clientY - rect.top;
-        const before = this.screenToWorld(sx, sy);
+        const pt = this.toLocalPoint(e);
+        const before = this.screenToWorld(pt.x, pt.y);
 
         const zoomFactor = e.deltaY < 0 ? 1.1 : 0.91;
-        this.camera.scale = Math.max(0.45, Math.min(2.25, this.camera.scale * zoomFactor));
-
-        this.camera.offsetX = sx - before.x * this.camera.scale;
-        this.camera.offsetY = sy - before.y * this.camera.scale;
+        const nextScale = clampCameraScale(this.camera.scale * zoomFactor);
+        this.camera = clampCameraPan(
+          {
+            scale: nextScale,
+            offsetX: pt.x - before.x * nextScale,
+            offsetY: pt.y - before.y * nextScale
+          },
+          this.width,
+          this.height,
+          this.worldW,
+          this.worldH
+        );
       },
       { passive: false }
     );

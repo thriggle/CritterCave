@@ -10,6 +10,7 @@ export const TICKS_PER_DAY = 1200; // 2 minutes real-time at 1x
 // Tunable Intro parameters
 export const DEFAULT_INTRO_MAX_TURNS = 8;
 export const DEFAULT_INTRO_CARRY_CAPACITY = 3; // Mandatory starter egg takes 0 slots
+export const DEFAULT_INTRO_QUICKSTART_POINTS = 6; // Quick Start point-buy budget (actionCost + slotCost)
 export const EMERGENCY_ESCAPE_SINGE_DAMAGE = 30; // Shaman starts Day 1 at 70 HP
 export const INTRO_TRAVEL_PROGRESS_PER_SECOND = 1.25; // ~0.8s smooth hop animation between intro nodes
 

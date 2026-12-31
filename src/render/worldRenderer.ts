@@ -2,10 +2,14 @@ import { distance2D, Point2D } from '../sim/graph';
 import { GameState } from '../types/state';
 import { CanvasHost } from './canvasHost';
 
-export function hitTestWorldNode(state: GameState, worldPos: Point2D): string | null {
+export function hitTestWorldNode(
+  state: GameState,
+  worldPos: Point2D,
+  hitPaddingWorld = 0
+): string | null {
   for (const node of Object.values(state.world.nodes)) {
     if (!node.discovered) continue;
-    if (distance2D(node.pos, worldPos) <= 34) {
+    if (distance2D(node.pos, worldPos) <= 34 + hitPaddingWorld) {
       return node.id;
     }
   }
