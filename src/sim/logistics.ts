@@ -45,6 +45,12 @@ import {
   validateFreeformDig
 } from './graph';
 import {
+  dropCritterCargoAndEgg,
+  hasBlockingActiveRaid,
+  interruptCritter,
+  removeNotionTransfers
+} from './invariants';
+import {
   addInventoryInto,
   addItemCount,
   createChamberSlot,
@@ -335,6 +341,16 @@ export function cancelOrDismantleSlot(
   if (!chamber || !slot) return { ok: false, error: t('sim.logistics.errorInvalidSlotShort') };
 
   if (slot.buildingComponent) {
+    for (const c of Object.values(state.critters)) {
+      if (
+        c.caveId === cave.id &&
+        c.assignment.mode === 'chamber' &&
+        c.assignment.targetId === chamberId &&
+        c.assignment.slotIndex === slotIndex
+      ) {
+        c.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      }
+    }
     addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
     slot.buildingComponent = null;
     slot.buildProgress = 0;
@@ -344,44 +360,38 @@ export function cancelOrDismantleSlot(
   }
 
   if (slot.component) {
-    const oldName = COMPONENT_CATALOG[slot.component].name;
+    const oldComp = slot.component;
+    const oldName = COMPONENT_CATALOG[oldComp].name;
     addInventoryInto(chamber.floorPile, slot.stored);
     addInventoryInto(chamber.floorPile, slot.deliveredMaterials);
 
     for (const c of Object.values(state.critters)) {
+      if (c.caveId !== cave.id) continue;
       if (
         c.assignment.mode === 'chamber' &&
         c.assignment.targetId === chamberId &&
         c.assignment.slotIndex === slotIndex
       ) {
-        c.assignment = { mode: 'idle', targetId: null, slotIndex: null };
+        c.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
       }
-    }
-
-    if (Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
-      const cancelled = cave.notionTransfers.filter(
-        (t) => t.workshopChamberId === chamberId && t.workshopSlotIndex === slotIndex
-      );
-      if (cancelled.length > 0) {
-        cave.notionTransfers = cave.notionTransfers.filter(
-          (t) => !(t.workshopChamberId === chamberId && t.workshopSlotIndex === slotIndex)
-        );
-        for (const t of cancelled) {
-          const submitter = state.critters[t.submitterId];
-          if (submitter && submitter.activity === 'conveying_notion') {
-            submitter.activity = 'idle';
-          }
-          const shaman = state.critters[t.shamanId];
-          if (
-            shaman &&
-            shaman.activity === 'receiving_notion' &&
-            !cave.notionTransfers.some((other) => other.shamanId === shaman.id)
-          ) {
-            shaman.activity = 'idle';
-          }
+      if (
+        oldComp === 'den' &&
+        c.sleepingChamberId === chamberId &&
+        c.sleepingSlotIndex === slotIndex
+      ) {
+        c.sleepingChamberId = null;
+        c.sleepingSlotIndex = null;
+        if (c.activity === 'sleeping_bed') {
+          c.activity = 'idle';
         }
       }
     }
+
+    removeNotionTransfers(
+      state,
+      cave,
+      (t) => t.workshopChamberId === chamberId && t.workshopSlotIndex === slotIndex
+    );
 
     slot.component = null;
     slot.workProgress = 0;
@@ -613,41 +623,23 @@ export function assignCritterToTarget(
   }
 
   // Drop active carried cargo or carried floor egg cleanly onto current chamber floor if reassigned
-  if (hasAnyItems(critter.cargo)) {
-    const cave = state.caves[critter.caveId];
-    const ch =
-      cave?.chambers[critter.location.chamberId] ??
-      Object.values(cave?.chambers ?? {}).find((c) => c.excavated);
-    if (ch) {
-      addInventoryInto(ch.floorPile, critter.cargo);
-    }
-    critter.cargo = createEmptyInventory();
-  }
-  if (critter.carryingEggId) {
-    const carriedEgg = state.eggs[critter.carryingEggId];
-    const cave = state.caves[critter.caveId];
-    const dropCh =
-      cave?.chambers[critter.location.chamberId] ??
-      Object.values(cave?.chambers ?? {}).find((c) => c.excavated);
-    if (carriedEgg && dropCh) {
-      carriedEgg.chamberId = dropCh.id;
-      carriedEgg.nestedSlotIndex = null;
-    }
-    critter.carryingEggId = null;
-  }
-  critter.haulTask = null;
-
-  if (!options?.forNotionTransfer) {
-    const cave = state.caves[critter.caveId];
-    if (cave && Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
-      const matchingSubmitter = cave.notionTransfers.filter((t) => t.submitterId === critter.id);
-      if (matchingSubmitter.length > 0) {
-        cave.notionTransfers = cave.notionTransfers.filter((t) => t.submitterId !== critter.id);
-        if (critter.activity === 'conveying_notion') {
-          critter.activity = 'idle';
-        }
-      }
-    }
+  interruptCritter(state, critter, {
+    dropCargo: true,
+    clearHaulTask: true,
+    cancelNotionTransfers: options?.forNotionTransfer ? false : 'both',
+    keepTransferForTarget:
+      !options?.forNotionTransfer && mode === 'chamber' && chamberId
+        ? { chamberId, slotIndex }
+        : null,
+    clearRally: mode === 'chamber' && Boolean(chamberId) && (options?.pinned ?? true)
+  });
+  if (
+    mode === 'chamber' &&
+    Boolean(chamberId) &&
+    (options?.pinned ?? true) &&
+    critter.activity === 'fighting'
+  ) {
+    critter.activity = 'idle';
   }
 
   if (mode === 'idle' || !chamberId) {
@@ -1019,11 +1011,16 @@ function getTunnelNodeName(cave: Cave, nodeId: string): string {
 
 export function canCollapseTunnel(
   cave: Cave,
-  connectionId: string
+  connectionId: string,
+  state?: GameState
 ): { valid: true } | { valid: false; reason: string } {
   const conn = cave.connections[connectionId];
   if (!conn) {
     return { valid: false, reason: t('sim.logistics.errorTunnelNotFound') };
+  }
+
+  if (state && hasBlockingActiveRaid(state, cave.id)) {
+    return { valid: false, reason: t('sim.logistics.errorCollapseRaidActive') };
   }
 
   const before = getReachableChambers(cave);
@@ -1054,7 +1051,7 @@ export function collapseTunnel(
   const cave = state.caves[state.activeCaveId];
   if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
 
-  const check = canCollapseTunnel(cave, connectionId);
+  const check = canCollapseTunnel(cave, connectionId, state);
   if (!check.valid) return { ok: false, error: check.reason };
 
   const conn = cave.connections[connectionId];
@@ -1154,6 +1151,10 @@ export function getChamberCollapseStatus(
 
   const chamber = cave.chambers[chamberId];
   if (!chamber) return emptyStatus(t('sim.logistics.errorChamberNotFound'));
+
+  if (chamber.excavated && hasBlockingActiveRaid(state, cave.id)) {
+    return emptyStatus(t('sim.logistics.errorCollapseRaidActive'));
+  }
 
   if (Object.keys(cave.chambers).length <= 1) {
     return emptyStatus(t('sim.logistics.errorCollapseLastChamber'));
@@ -1290,26 +1291,12 @@ export function collapseChamber(
   }
 
   // Clean up any stale notion transfers referencing this chamber
-  if (Array.isArray(cave.notionTransfers) && cave.notionTransfers.length > 0) {
-    const cancelled = cave.notionTransfers.filter((t) => t.workshopChamberId === chamberId);
-    if (cancelled.length > 0) {
-      cave.notionTransfers = cave.notionTransfers.filter(
-        (t) => t.workshopChamberId !== chamberId
-      );
-      for (const t of cancelled) {
-        const submitter = state.critters[t.submitterId];
-        if (submitter && submitter.activity === 'conveying_notion') {
-          submitter.activity = 'idle';
-        }
-        const shaman = state.critters[t.shamanId];
-        if (
-          shaman &&
-          shaman.activity === 'receiving_notion' &&
-          !cave.notionTransfers.some((other) => other.shamanId === shaman.id)
-        ) {
-          shaman.activity = 'idle';
-        }
-      }
+  removeNotionTransfers(state, cave, (t) => t.workshopChamberId === chamberId);
+
+  // Remap warning-phase raid rallyChamberId if pointing to the collapsed chamber
+  for (const raid of Object.values(state.raids ?? {})) {
+    if (raid.caveId === cave.id && raid.rallyChamberId === chamberId) {
+      raid.rallyChamberId = fallbackChamberId;
     }
   }
 
@@ -1371,21 +1358,12 @@ export function collapseChamber(
       const involvesSourceBeforePickup = task.sourceChamberId === chamberId && !task.pickedUp;
 
       if (involvesDest || involvesSourceBeforePickup) {
-        const dropCh =
-          (loc.chamberId !== chamberId && cave.chambers[loc.chamberId]?.excavated
-            ? cave.chambers[loc.chamberId]
-            : cave.chambers[fallbackChamberId]) ?? null;
-
-        if (dropCh && hasAnyItems(critter.cargo)) {
-          addInventoryInto(dropCh.floorPile, critter.cargo);
-        }
-        critter.cargo = createEmptyInventory();
-
-        if (critter.carryingEggId && state.eggs[critter.carryingEggId] && dropCh) {
-          state.eggs[critter.carryingEggId].chamberId = dropCh.id;
-          state.eggs[critter.carryingEggId].nestedSlotIndex = null;
-        }
-        critter.carryingEggId = null;
+        dropCritterCargoAndEgg(
+          state,
+          cave,
+          critter,
+          loc.chamberId !== chamberId ? loc.chamberId : fallbackChamberId
+        );
         critter.haulTask = null;
         if (critter.activity === 'hauling') {
           critter.activity = 'idle';
@@ -1640,7 +1618,11 @@ export function findIdleSweeperHaulTask(
         const task = findBuildInputHaulTask(cave, fromNode, ch.id, slot.index, carryBulk);
         if (task) return task;
       }
-      if (slot.component && slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+      if (
+        slot.component &&
+        ((slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) ||
+          (slot.component === 'clayworks' && Boolean(slot.inscribingFactId)))
+      ) {
         const key = `craft_input:${ch.id}:${slot.index}`;
         if (claimedDestSlots.has(key)) continue;
         const craftTask = findCraftInputHaulTask(cave, fromNode, ch.id, slot.index, carryBulk);

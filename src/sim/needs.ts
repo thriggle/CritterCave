@@ -54,6 +54,14 @@ import { addLog, unlockFactIfMissing } from './factory';
 import { findShortestPath } from './graph';
 import { countEggsInNestSlot } from './incubation';
 import {
+  canCritterAdvanceApprenticeship,
+  dropCritterCargoAndEgg,
+  findStoredAuthorityRegaliaId,
+  hasRunnableCraftMaterials,
+  isShamanEligibleForNotionTransfer,
+  removeNotionTransfers
+} from './invariants';
+import {
   equipItemOnCritter,
   finalizeChamberExcavation,
   findBuildInputHaulTask,
@@ -140,38 +148,69 @@ export function moveCritterToward(cave: Cave, critter: Critter, goalNodeId: stri
   return false;
 }
 
+function moveOrAbortIfUnreachable(
+  cave: Cave,
+  critter: Critter,
+  goalNodeId: string
+): 'arrived' | 'moving' | 'unreachable' {
+  if (critter.location.chamberId === goalNodeId && !critter.location.movingToChamberId) {
+    critter.location.pathQueue = [];
+    critter.location.travelProgress = 0;
+    return 'arrived';
+  }
+  if (critter.location.movingToChamberId) {
+    return moveCritterToward(cave, critter, goalNodeId) ? 'arrived' : 'moving';
+  }
+  const path = findShortestPath(cave, critter.location.chamberId, goalNodeId);
+  if (!path || path.length === 0) {
+    critter.location.pathQueue = [];
+    return 'unreachable';
+  }
+  return moveCritterToward(cave, critter, goalNodeId) ? 'arrived' : 'moving';
+}
+
 function findAvailableDenBed(
   cave: Cave,
   critter: Critter,
-  allCritters: Record<string, Critter>
+  allCritters: Record<string, Critter>,
+  options?: { avoidNodeIds?: Set<string>; requireClean?: boolean }
 ): { chamberId: string; slotIndex: number } | null {
-  let best: { chamberId: string; slotIndex: number; distance: number } | null = null;
+  let bestClean: { chamberId: string; slotIndex: number; distance: number } | null = null;
+  let bestAny: { chamberId: string; slotIndex: number; distance: number } | null = null;
 
   for (const ch of Object.values(cave.chambers)) {
     if (!ch.excavated) continue;
+    if (options?.avoidNodeIds?.has(ch.id)) continue;
+    const isClean = ch.env.smoke < SMOKE_COUGH_THRESHOLD;
+    if (options?.requireClean && !isClean) continue;
     const path = findShortestPath(cave, critter.location.chamberId, ch.id);
     if (path === null) continue;
 
     for (const slot of ch.slots) {
-      if (slot.component !== 'den') continue;
+      if (slot.component !== 'den' || slot.buildingComponent) continue;
       const cap = COMPONENT_CATALOG['den'].bedCapacity;
       const sleepers = Object.values(allCritters).filter(
         (other) =>
           other.id !== critter.id &&
           other.needs.health > 0 &&
+          other.activity === 'sleeping_bed' &&
           other.sleepingChamberId === ch.id &&
           other.sleepingSlotIndex === slot.index
       ).length;
 
       if (sleepers < cap) {
-        if (!best || path.length < best.distance) {
-          best = { chamberId: ch.id, slotIndex: slot.index, distance: path.length };
+        if (!bestAny || path.length < bestAny.distance) {
+          bestAny = { chamberId: ch.id, slotIndex: slot.index, distance: path.length };
+        }
+        if (isClean && (!bestClean || path.length < bestClean.distance)) {
+          bestClean = { chamberId: ch.id, slotIndex: slot.index, distance: path.length };
         }
       }
     }
   }
 
-  return best ? { chamberId: best.chamberId, slotIndex: best.slotIndex } : null;
+  const chosen = bestClean ?? bestAny;
+  return chosen ? { chamberId: chosen.chamberId, slotIndex: chosen.slotIndex } : null;
 }
 
 function hasActiveStaffedWorkshop(cave: Cave, allCritters: Record<string, Critter>): boolean {
@@ -294,14 +333,28 @@ function executeHaulStep(
         critter.haulTask = null;
         return;
       }
-      if (!moveCritterToward(cave, critter, egg.chamberId)) return;
+      const moveState = moveOrAbortIfUnreachable(cave, critter, egg.chamberId);
+      if (moveState === 'moving') return;
+      if (moveState === 'unreachable') {
+        dropCritterCargoAndEgg(state, cave, critter);
+        critter.haulTask = null;
+        critter.activity = 'idle';
+        return;
+      }
 
       critter.carryingEggId = egg.id;
       task.pickedUp = true;
       return;
     }
 
-    if (!moveCritterToward(cave, critter, task.destChamberId)) return;
+    const eggDeliverState = moveOrAbortIfUnreachable(cave, critter, task.destChamberId);
+    if (eggDeliverState === 'moving') return;
+    if (eggDeliverState === 'unreachable') {
+      dropCritterCargoAndEgg(state, cave, critter);
+      critter.haulTask = null;
+      critter.activity = 'idle';
+      return;
+    }
 
     const destChamber = cave.chambers[task.destChamberId];
     const destSlot = destChamber?.slots[task.destSlotIndex];
@@ -351,10 +404,18 @@ function executeHaulStep(
   }
 
   if (!task.pickedUp) {
-    if (!moveCritterToward(cave, critter, task.sourceChamberId)) return;
+    const pickupState = moveOrAbortIfUnreachable(cave, critter, task.sourceChamberId);
+    if (pickupState === 'moving') return;
+    if (pickupState === 'unreachable') {
+      dropCritterCargoAndEgg(state, cave, critter);
+      critter.haulTask = null;
+      critter.activity = 'idle';
+      return;
+    }
 
     const srcChamber = cave.chambers[task.sourceChamberId];
     if (!srcChamber) {
+      dropCritterCargoAndEgg(state, cave, critter);
       critter.haulTask = null;
       return;
     }
@@ -364,6 +425,7 @@ function executeHaulStep(
         ? srcChamber.slots[task.sourceSlotIndex]?.stored
         : srcChamber.floorPile;
     if (!srcBundle) {
+      dropCritterCargoAndEgg(state, cave, critter);
       critter.haulTask = null;
       return;
     }
@@ -383,6 +445,11 @@ function executeHaulStep(
       return;
     }
 
+    // Never silently overwrite pre-existing cargo during pickup
+    if (hasAnyItems(critter.cargo)) {
+      dropCritterCargoAndEgg(state, cave, critter);
+    }
+
     critter.cargo = pickedBundle;
     task.items = { ...pickedBundle };
     task.pickedUp = true;
@@ -390,19 +457,33 @@ function executeHaulStep(
   }
 
   // Deliver picked-up mixed cargo to destination
-  if (!moveCritterToward(cave, critter, task.destChamberId)) return;
+  const deliverState = moveOrAbortIfUnreachable(cave, critter, task.destChamberId);
+  if (deliverState === 'moving') return;
+  if (deliverState === 'unreachable') {
+    dropCritterCargoAndEgg(state, cave, critter);
+    critter.haulTask = null;
+    critter.activity = 'idle';
+    return;
+  }
 
   const destChamber = cave.chambers[task.destChamberId];
   const destSlot = destChamber?.slots[task.destSlotIndex];
   if (!destChamber || !hasAnyItems(critter.cargo)) {
-    critter.cargo = createEmptyInventory();
+    if (hasAnyItems(critter.cargo)) {
+      dropCritterCargoAndEgg(state, cave, critter);
+    } else {
+      critter.cargo = createEmptyInventory();
+    }
     critter.haulTask = null;
     return;
   }
 
   if (
     (task.kind === 'build_input' && destSlot && destSlot.buildingComponent) ||
-    (task.kind === 'craft_input' && destSlot && destSlot.craftingItemId)
+    (task.kind === 'craft_input' &&
+      destSlot &&
+      ((destSlot.craftingItemId && (destSlot.craftQueueCount ?? 0) > 0) ||
+        (destSlot.component === 'clayworks' && Boolean(destSlot.inscribingFactId))))
   ) {
     addInventoryInto(destSlot.deliveredMaterials, critter.cargo);
   } else if (task.kind === 'refuel_fire' && destSlot && destSlot.component === 'fire_pit') {
@@ -700,8 +781,16 @@ function stepAssignedChamberWork(
           items: { stone: Math.min(looseStone, dest.maxFit, maxCarry) },
           pickedUp: false
         };
-      } else if (slotIndex === null) {
-        critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      }
+      for (const assigned of Object.values(state.critters)) {
+        if (
+          assigned.caveId === cave.id &&
+          assigned.assignment.mode === 'chamber' &&
+          assigned.assignment.targetId === chamber.id &&
+          assigned.assignment.slotIndex === null
+        ) {
+          assigned.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+        }
       }
     }
     return true;
@@ -731,7 +820,16 @@ function stepAssignedChamberWork(
       }
       addItemCount(chamber.floorPile, 'stone', EXPAND_DIG_YIELD.stone);
       addItemCount(chamber.floorPile, 'clay', EXPAND_DIG_YIELD.clay);
-      critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+      for (const assigned of Object.values(state.critters)) {
+        if (
+          assigned.caveId === cave.id &&
+          assigned.assignment.mode === 'chamber' &&
+          assigned.assignment.targetId === chamber.id &&
+          assigned.assignment.slotIndex === null
+        ) {
+          assigned.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+        }
+      }
       addLog(
         state,
         'good',
@@ -848,9 +946,56 @@ function stepAssignedChamberWork(
       );
 
       if (def.maxWorkers === 0) {
-        critter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+        for (const assigned of Object.values(state.critters)) {
+          if (
+            assigned.caveId === cave.id &&
+            assigned.assignment.mode === 'chamber' &&
+            assigned.assignment.targetId === chamber.id &&
+            (assigned.assignment.slotIndex === slot.index || assigned.id === critter.id)
+          ) {
+            assigned.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+          }
+        }
       } else {
-        critter.assignment.slotIndex = slot.index;
+        const builders = Object.values(state.critters).filter(
+          (assigned) =>
+            assigned.caveId === cave.id &&
+            assigned.needs.health > 0 &&
+            assigned.assignment.mode === 'chamber' &&
+            assigned.assignment.targetId === chamber.id &&
+            (assigned.assignment.slotIndex === slot.index || assigned.id === critter.id)
+        );
+        const livingShamansCount = Object.values(state.critters).filter(
+          (c) => c.caveId === cave.id && c.needs.health > 0 && c.role === 'shaman'
+        ).length;
+        const isEligibleForBuiltSlot = (candidate: Critter): boolean => {
+          if (finishedType !== 'shaman_workshop') return candidate.role !== 'hatchling';
+          if (candidate.role === 'shaman') return true;
+          if (candidate.role !== 'worker') return false;
+          if (livingShamansCount === 0) return true;
+          return (
+            state.progression.facts.includes('shaman_regalia') &&
+            canCritterAdvanceApprenticeship(cave, candidate)
+          );
+        };
+        const ordered = [...builders].sort((a, b) => {
+          if (finishedType === 'shaman_workshop') {
+            if (a.role === 'shaman' && b.role !== 'shaman') return -1;
+            if (b.role === 'shaman' && a.role !== 'shaman') return 1;
+          }
+          if (a.id === critter.id && b.id !== critter.id) return -1;
+          if (b.id === critter.id && a.id !== critter.id) return 1;
+          return 0;
+        });
+        let kept = 0;
+        for (const builder of ordered) {
+          if (isEligibleForBuiltSlot(builder) && kept < def.maxWorkers) {
+            builder.assignment.slotIndex = slot.index;
+            kept += 1;
+          } else {
+            builder.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+          }
+        }
       }
     }
     return true;
@@ -958,12 +1103,13 @@ function stepAssignedChamberWork(
           if (hasEquippedAuthorityRegalia(critter)) {
             promoteCritterToShaman(state, critter, 'apprenticeship');
           } else {
-            // Auto-equip an available Totem Headdress or Bone Staff if stocked
-            const regaliaId = Object.keys(cave.stockpiles).find(
-              (id) => (cave.stockpiles[id] ?? 0) > 0 && itemHasTag(id, 'regalia_authority')
-            );
+            // Auto-equip an available stored/floor Totem Headdress or Bone Staff (never cargo)
+            const regaliaId = findStoredAuthorityRegaliaId(cave);
             if (regaliaId) {
               equipItemOnCritter(state, critter.id, regaliaId);
+            } else {
+              critter.activity = 'idle';
+              return false;
             }
           }
         }
@@ -1019,8 +1165,8 @@ function stepAssignedChamberWork(
       .sort((a, b) => a.needs.health - b.needs.health);
 
     if (!hasIdeasOrTablets && injuredTargets.length === 0) {
-      // Stay active at the dais if mentoring a co-assigned Apprentice!
-      if (slotStaff.some((c) => c.role === 'worker')) {
+      // Stay active at the dais if mentoring a co-assigned Apprentice who can still advance!
+      if (slotStaff.some((c) => canCritterAdvanceApprenticeship(cave, c))) {
         if (!moveCritterToward(cave, critter, chamber.id)) {
           critter.activity = 'working';
           return true;
@@ -1125,7 +1271,15 @@ function stepAssignedChamberWork(
  * pausing conveyance to sleep or fetch rations), leaving the notion safely in
  * `critter.notions` so they can re-claim later if a Shaman slot remains open.
  */
-export function releaseSubmitterNotionTransfer(cave: Cave, critter: Critter): void {
+export function releaseSubmitterNotionTransfer(
+  cave: Cave,
+  critter: Critter,
+  state?: GameState
+): void {
+  if (state) {
+    removeNotionTransfers(state, cave, (t) => t.submitterId === critter.id);
+    return;
+  }
   if (!Array.isArray(cave.notionTransfers) || cave.notionTransfers.length === 0) return;
   const released = cave.notionTransfers.filter((t) => t.submitterId === critter.id);
   if (released.length === 0) return;
@@ -1204,33 +1358,76 @@ export function stepCritterNeedsAndWork(state: GameState): void {
       continue;
     }
 
-    // Active raid defense / fleeing overrides normal idle chores temporarily
-    const hasLiveRaid = Object.values(state.raids ?? {}).some(
-      (r) => r.caveId === cave.id && r.phase !== 'warning'
-    );
-    if (hasLiveRaid && critter.activity === 'fleeing') {
-      const denBed = findAvailableDenBed(cave, critter, state.critters);
-      if (denBed) {
-        moveCritterToward(cave, critter, denBed.chamberId);
-      } else {
-        const deepest = Object.values(cave.chambers)
-          .filter((c) => c.excavated)
-          .sort((a, b) => b.pos.x - a.pos.x)[0];
-        if (deepest) moveCritterToward(cave, critter, deepest.id);
+    // Active raid defense / fleeing overrides normal idle chores temporarily (never stalls mission commuters)
+    if (critter.assignment.mode !== 'mission') {
+      const caveRaids = Object.values(state.raids ?? {}).filter((r) => r.caveId === cave.id);
+      const hasLiveRaid = caveRaids.some((r) => r.phase !== 'warning');
+      if (hasLiveRaid && critter.activity === 'fleeing') {
+        const raiderNodes = new Set<string>();
+        for (const r of caveRaids) {
+          if (r.phase !== 'invading') continue;
+          for (const unit of r.raiders) {
+            if (unit.hp > 0 && unit.location.nodeId !== 'SURFACE') {
+              raiderNodes.add(unit.location.nodeId);
+            }
+          }
+        }
+        const denBed = findAvailableDenBed(cave, critter, state.critters, {
+          avoidNodeIds: raiderNodes
+        });
+        if (denBed) {
+          moveCritterToward(cave, critter, denBed.chamberId);
+        } else {
+          const safeExcavated = Object.values(cave.chambers)
+            .filter((c) => c.excavated && !raiderNodes.has(c.id))
+            .sort((a, b) => b.pos.x - a.pos.x)[0];
+          const fallback =
+            safeExcavated ??
+            Object.values(cave.chambers)
+              .filter((c) => c.excavated)
+              .sort((a, b) => b.pos.x - a.pos.x)[0];
+          if (fallback) moveCritterToward(cave, critter, fallback.id);
+        }
+        continue;
       }
-      continue;
-    }
-    if (hasLiveRaid && critter.activity === 'fighting') {
-      const raid = Object.values(state.raids ?? {}).find(
-        (r) => r.caveId === cave.id && r.phase === 'invading'
+
+      const ralliedRaid = caveRaids.find(
+        (r) =>
+          (r.phase === 'warning' || r.phase === 'invading') &&
+          Array.isArray(r.ralliedCritterIds) &&
+          r.ralliedCritterIds.includes(critter.id)
       );
-      const targetRaider = raid?.raiders.find((r) => r.hp > 0 && r.location.nodeId !== 'SURFACE');
-      if (targetRaider && cave.chambers[targetRaider.location.nodeId]) {
-        if (critter.location.chamberId !== targetRaider.location.nodeId) {
-          moveCritterToward(cave, critter, targetRaider.location.nodeId);
+      if (ralliedRaid) {
+        const targetRaider =
+          ralliedRaid.phase === 'invading'
+            ? ralliedRaid.raiders.find(
+                (r) => r.hp > 0 && r.location.nodeId !== 'SURFACE' && Boolean(cave.chambers[r.location.nodeId])
+              )
+            : undefined;
+        const targetChamberId = targetRaider
+          ? targetRaider.location.nodeId
+          : ralliedRaid.rallyChamberId ?? null;
+        critter.activity = 'fighting';
+        if (targetChamberId && cave.chambers[targetChamberId]) {
+          moveCritterToward(cave, critter, targetChamberId);
+        }
+        continue;
+      }
+
+      if (hasLiveRaid && critter.activity === 'fighting') {
+        const invadingRaid = caveRaids.find((r) => r.phase === 'invading');
+        if (!invadingRaid) {
+          critter.activity = 'idle';
+        } else {
+          const targetRaider = invadingRaid.raiders.find(
+            (r) => r.hp > 0 && r.location.nodeId !== 'SURFACE' && Boolean(cave.chambers[r.location.nodeId])
+          );
+          if (targetRaider) {
+            moveCritterToward(cave, critter, targetRaider.location.nodeId);
+            continue;
+          }
         }
       }
-      continue;
     }
 
     // Mild coughing health drain in heavy underground smoke (smoke >= 75)
@@ -1249,18 +1446,67 @@ export function stepCritterNeedsAndWork(state: GameState): void {
     }
 
     // 2. Sleeping & Recuperation cycle (Sleeping Den beds heal steadily; bare stone heals 0)
+    if (critter.sleepingChamberId !== null) {
+      const sCh = cave.chambers[critter.sleepingChamberId];
+      const sSlot =
+        critter.sleepingSlotIndex !== null ? sCh?.slots[critter.sleepingSlotIndex] : undefined;
+      if (!sCh?.excavated || !sSlot || sSlot.component !== 'den' || sSlot.buildingComponent) {
+        critter.sleepingChamberId = null;
+        critter.sleepingSlotIndex = null;
+        if (critter.activity === 'sleeping_bed') {
+          critter.activity = 'idle';
+        }
+      }
+    }
+
+    const pendingSleepOrigin = critter.location.movingToChamberId;
+    const sleepFoodSearchOrigin =
+      pendingSleepOrigin && (pendingSleepOrigin === 'SURFACE' || cave.chambers[pendingSleepOrigin])
+        ? pendingSleepOrigin
+        : critter.location.chamberId;
+    const shouldWakeForHunger =
+      critter.carriedRations.length === 0 &&
+      critter.needs.hunger < HUNGER_EAT_THRESHOLD &&
+      (critter.needs.energy >= ENERGY_SLEEP_THRESHOLD || critter.needs.hunger <= 10) &&
+      findNearestEdibleFoodSourceForCritter(cave, sleepFoodSearchOrigin, critter) !== null;
+
     const isSleeping =
       critter.activity === 'sleeping_bed' || critter.activity === 'sleeping_floor';
     const needsEnergySleep = critter.needs.energy < ENERGY_SLEEP_THRESHOLD;
     const wantsIdleRecuperation =
       critter.assignment.mode === 'idle' &&
       !critter.haulTask &&
+      critter.activity !== 'fetching_rations' &&
       critter.needs.health < IDLE_RECUPERATE_HEALTH_THRESHOLD &&
       findAvailableDenBed(cave, critter, state.critters) !== null;
 
-    if (isSleeping || needsEnergySleep || wantsIdleRecuperation) {
+    if (shouldWakeForHunger && (isSleeping || critter.sleepingChamberId !== null)) {
+      critter.sleepingChamberId = null;
+      critter.sleepingSlotIndex = null;
+      critter.activity = 'idle';
+    }
+
+    if (!shouldWakeForHunger && (isSleeping || needsEnergySleep || wantsIdleRecuperation)) {
       // Suspend-on-needs: submitters release their workshop reservation when going to sleep
-      releaseSubmitterNotionTransfer(cave, critter);
+      releaseSubmitterNotionTransfer(cave, critter, state);
+
+      // Relocate out of a heavily smoky Den only if a cleaner Den bed exists (prevents wake/sleep ping-pong)
+      if (
+        critter.sleepingChamberId !== null &&
+        (cave.chambers[critter.sleepingChamberId]?.env.smoke ?? 0) >= SMOKE_COUGH_THRESHOLD
+      ) {
+        const cleanerBed = findAvailableDenBed(cave, critter, state.critters, {
+          requireClean: true
+        });
+        if (
+          cleanerBed &&
+          (cleanerBed.chamberId !== critter.sleepingChamberId ||
+            cleanerBed.slotIndex !== critter.sleepingSlotIndex)
+        ) {
+          critter.sleepingChamberId = cleanerBed.chamberId;
+          critter.sleepingSlotIndex = cleanerBed.slotIndex;
+        }
+      }
 
       if (critter.sleepingChamberId === null) {
         const bed = findAvailableDenBed(cave, critter, state.critters);
@@ -1332,7 +1578,7 @@ export function stepCritterNeedsAndWork(state: GameState): void {
       );
       if (foodSrc) {
         // Suspend-on-needs: submitters release their workshop reservation when going to eat
-        releaseSubmitterNotionTransfer(cave, critter);
+        releaseSubmitterNotionTransfer(cave, critter, state);
 
         critter.activity = 'fetching_rations';
         if (moveCritterToward(cave, critter, foodSrc.chamberId)) {
@@ -1358,7 +1604,10 @@ export function stepCritterNeedsAndWork(state: GameState): void {
       continue;
     }
 
-    // 4. Finish any active physical haul trip currently in progress
+    // 4. Finish any active physical haul trip currently in progress (self-heal orphaned cargo/egg first)
+    if (!critter.haulTask && (hasAnyItems(critter.cargo) || critter.carryingEggId)) {
+      dropCritterCargoAndEgg(state, cave, critter);
+    }
     if (critter.haulTask) {
       executeHaulStep(state, cave, critter, critter.haulTask);
       critter.needs.energy = Math.max(0, critter.needs.energy - ENERGY_DRAIN_WORK_PER_TICK);
@@ -1389,9 +1638,12 @@ export function stepCritterNeedsAndWork(state: GameState): void {
         );
         const validTransfer = Boolean(
           shaman &&
-            shaman.needs.health > 0 &&
-            shaman.role === 'shaman' &&
-            shaman.caveId === cave.id &&
+            isShamanEligibleForNotionTransfer(
+              cave,
+              shaman,
+              submitterTransfer.workshopChamberId,
+              submitterTransfer.workshopSlotIndex
+            ) &&
             wsChamber &&
             wsChamber.excavated &&
             wsSlot &&
@@ -1403,7 +1655,7 @@ export function stepCritterNeedsAndWork(state: GameState): void {
         );
 
         if (!validTransfer) {
-          releaseSubmitterNotionTransfer(cave, critter);
+          releaseSubmitterNotionTransfer(cave, critter, state);
         } else if (shaman && wsChamber) {
           const arrived = moveCritterToward(
             cave,
@@ -1515,10 +1767,23 @@ export function stepCritterNeedsAndWork(state: GameState): void {
           const wsChamber = cave.chambers[shamanTransfer.workshopChamberId];
           const wsSlot = wsChamber?.slots[shamanTransfer.workshopSlotIndex];
           const hasActiveCraftAtSlot = Boolean(
-            wsSlot && wsSlot.craftingItemId && (wsSlot.craftQueueCount ?? 0) > 0
+            wsSlot &&
+              wsSlot.craftingItemId &&
+              (wsSlot.craftQueueCount ?? 0) > 0 &&
+              hasRunnableCraftMaterials(
+                cave,
+                wsSlot,
+                CLAYWORKS_INSCRIBE_COST as Record<string, number>
+              )
           );
 
           if (
+            isShamanEligibleForNotionTransfer(
+              cave,
+              critter,
+              shamanTransfer.workshopChamberId,
+              shamanTransfer.workshopSlotIndex
+            ) &&
             wsChamber &&
             wsChamber.excavated &&
             wsSlot &&

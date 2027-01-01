@@ -1,4 +1,5 @@
 import {
+  ENERGY_SLEEP_THRESHOLD,
   MISSION_MAX_DURATION_TICKS,
   MISSION_MAX_SQUAD_SIZE,
   MISSION_SKIP_TICKS,
@@ -23,6 +24,7 @@ import {
   MissionType
 } from '../types/state';
 import { addLog, sparkNotionIfMissing } from './factory';
+import { interruptCritter } from './invariants';
 import { trySparkNotionFromObservation } from './progression';
 import {
   addInventoryInto,
@@ -310,27 +312,15 @@ function getSquadRetreatHp(squad: Critter[], cave?: Cave | null): number {
 }
 
 function prepareCritterForDeparture(cave: Cave, state: GameState, c: Critter): void {
-  if (hasAnyItems(c.cargo)) {
-    const ch = cave.chambers[c.location.chamberId];
-    if (ch) {
-      addInventoryInto(ch.floorPile, c.cargo);
-    }
-    c.cargo = createEmptyInventory();
-  }
-  if (c.carryingEggId) {
-    const egg = state.eggs[c.carryingEggId];
-    const dropCh =
-      cave.chambers[c.location.chamberId] ??
-      Object.values(cave.chambers).find((ch) => ch.excavated);
-    if (egg && dropCh) {
-      egg.chamberId = dropCh.id;
-      egg.nestedSlotIndex = null;
-    }
-    c.carryingEggId = null;
-  }
-  c.haulTask = null;
-  c.sleepingChamberId = null;
-  c.sleepingSlotIndex = null;
+  void cave;
+  interruptCritter(state, c, {
+    dropCargo: true,
+    clearHaulTask: true,
+    clearSleep: true,
+    cancelNotionTransfers: 'both',
+    clearRally: true,
+    resetActivity: true
+  });
 }
 
 export function dispatchRegionalMission(
@@ -379,6 +369,7 @@ export function dispatchRegionalMission(
     (c) =>
       c.caveId === cave.id &&
       c.needs.health > 20 &&
+      c.needs.energy >= ENERGY_SLEEP_THRESHOLD &&
       c.role !== 'hatchling' &&
       c.assignment.mode !== 'mission'
   );
@@ -396,6 +387,9 @@ export function dispatchRegionalMission(
       }
       if (c.needs.health <= 20) {
         return { ok: false, error: t('sim.missions.errorTooInjured', { name: c.name }) };
+      }
+      if (c.needs.energy < ENERGY_SLEEP_THRESHOLD) {
+        return { ok: false, error: t('sim.missions.errorTooTired', { name: c.name }) };
       }
       squad.push(c);
     }
@@ -980,14 +974,18 @@ function completeMission(
   }
 
   for (const c of activeCritters) {
+    interruptCritter(state, c, {
+      clearSleep: true,
+      clearHaulTask: true,
+      clearAssignment: true,
+      resetActivity: true
+    });
     c.location = {
       chamberId: 'SURFACE',
       movingToChamberId: null,
       pathQueue: [],
       travelProgress: 0
     };
-    c.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
-    c.activity = 'idle';
   }
 
   if (cave && hasAnyItems(mission.collectedLoot) && entryChamberId) {
@@ -1222,7 +1220,13 @@ export function stepActiveMissions(state: GameState): void {
       continue;
     }
 
-    if (mission.pendingChallenge) continue;
+    if (mission.pendingChallenge) {
+      const hasMatchingEvent = state.pendingEvents.some((ev) => ev.missionId === mission.id);
+      if (hasMatchingEvent) {
+        continue;
+      }
+      mission.pendingChallenge = null;
+    }
 
     const cave = state.caves[mission.originCaveId];
     const leader = getSquadLeader(activeCritters);

@@ -17,6 +17,7 @@ import { t, tList } from '../data/strings';
 import {
   ActiveRaid,
   Cave,
+  Egg,
   GameState,
   ItemInventory,
   RaiderFaction,
@@ -25,6 +26,7 @@ import {
 } from '../types/state';
 import { addLog } from './factory';
 import { findShortestPath, getNeighborIds } from './graph';
+import { getEntryChamberId, interruptCritter } from './invariants';
 import { isTrapEnhancement } from './logistics';
 import { trySparkNotionFromObservation } from './progression';
 import {
@@ -193,6 +195,7 @@ export function spawnRaid(
       carryCapacity: faction === 'monsters' ? 6 : 8,
       cargo: createEmptyInventory(),
       stolenEggIds: [],
+      stolenEggs: [],
       stunTicks: 0,
       nettedTicks: 0,
       location: {
@@ -240,6 +243,8 @@ export function spawnRaid(
     raidersDefeated: 0,
     nextCombatTick: state.tick + RAID_COMBAT_INTERVAL_TICKS,
     parleyed: false,
+    rallyChamberId: null,
+    ralliedCritterIds: [],
     hitMarkers: []
   };
 
@@ -268,13 +273,37 @@ export function spawnRaid(
 }
 
 export function getRaidEntryChamberId(cave: Cave): string | null {
-  const entryConn = Object.values(cave.connections).find(
-    (c) => c.fromId === 'SURFACE' || c.toId === 'SURFACE'
-  );
-  if (entryConn) {
-    return entryConn.fromId === 'SURFACE' ? entryConn.toId : entryConn.fromId;
+  return getEntryChamberId(cave);
+}
+
+export function cleanupRaidDefenders(
+  state: GameState,
+  caveId: string,
+  raid?: ActiveRaid
+): void {
+  if (raid) {
+    raid.rallyChamberId = null;
+    raid.ralliedCritterIds = [];
   }
-  return Object.values(cave.chambers).find((c) => c.excavated)?.id ?? null;
+
+  const otherRaids = Object.values(state.raids ?? {}).filter(
+    (r) => r.caveId === caveId && r.id !== raid?.id
+  );
+  const otherInvadingExists = otherRaids.some((r) => r.phase === 'invading');
+
+  for (const c of Object.values(state.critters)) {
+    if (c.caveId !== caveId) continue;
+    if (c.activity !== 'fighting' && c.activity !== 'fleeing') continue;
+    const ralliedElsewhere = otherRaids.some(
+      (r) =>
+        (r.phase === 'warning' || r.phase === 'invading') &&
+        Array.isArray(r.ralliedCritterIds) &&
+        r.ralliedCritterIds.includes(c.id)
+    );
+    if (!otherInvadingExists && !ralliedElsewhere) {
+      c.activity = 'idle';
+    }
+  }
 }
 
 export function rallyDefenders(
@@ -284,43 +313,46 @@ export function rallyDefenders(
   const cave = state.caves[caveId];
   if (!cave) return { ok: false, error: t('sim.common.noActiveCave') };
   const raid = getActiveRaidForCave(state, caveId);
+  if (!raid || raid.phase === 'retreating') {
+    return { ok: false, error: t('sim.raids.errorNoActiveRaid') };
+  }
   const entryId = getRaidEntryChamberId(cave);
   if (!entryId) return { ok: false, error: t('sim.raids.errorNoExcavated') };
 
-  // Target the deepest chamber raiders currently occupy, or the entrance during warning
+  // Target the deepest chamber raiders currently occupy, or the entrance during warning/transit
   let rallyChamberId = entryId;
-  if (raid && raid.phase === 'invading') {
+  if (raid.phase === 'invading') {
     const firstActive = raid.raiders.find((r) => r.hp > 0 && r.location.nodeId !== 'SURFACE');
     if (firstActive && cave.chambers[firstActive.location.nodeId]) {
       rallyChamberId = firstActive.location.nodeId;
     }
   }
 
-  let ralliedCount = 0;
+  const ralliedIds: string[] = [];
   for (const c of Object.values(state.critters)) {
     if (c.caveId !== caveId || c.needs.health <= 0 || c.role === 'hatchling') continue;
     if (c.assignment.mode === 'mission') continue;
     if (c.jobDuties && c.jobDuties.defend === false) continue;
     if (c.needs.health <= getCritterRetreatHealthThreshold(c, cave)) continue;
 
-    c.sleepingChamberId = null;
-    c.sleepingSlotIndex = null;
-    c.haulTask = null;
-    if (c.assignment.mode !== 'chamber' || c.assignment.targetId !== rallyChamberId) {
-      c.assignment = {
-        mode: 'chamber',
-        targetId: rallyChamberId,
-        slotIndex: null,
-        pinned: true
-      };
-    }
+    interruptCritter(state, c, {
+      dropCargo: true,
+      clearHaulTask: true,
+      clearSleep: true,
+      cancelNotionTransfers: 'both'
+    });
     c.activity = 'fighting';
-    ralliedCount += 1;
+    ralliedIds.push(c.id);
   }
 
-  if (ralliedCount === 0) {
+  if (ralliedIds.length === 0) {
     return { ok: false, error: t('sim.raids.errorNoDefenders') };
   }
+
+  raid.rallyChamberId = rallyChamberId;
+  raid.ralliedCritterIds = ralliedIds;
+
+  const ralliedCount = ralliedIds.length;
   addLog(
     state,
     'warning',
@@ -420,6 +452,7 @@ export function parleyWithRaid(
 
   raid.parleyed = true;
   if (raid.phase === 'warning') {
+    cleanupRaidDefenders(state, cave.id, raid);
     delete state.raids![raidId];
     addLog(
       state,
@@ -428,6 +461,7 @@ export function parleyWithRaid(
     );
   } else {
     raid.phase = 'retreating';
+    cleanupRaidDefenders(state, cave.id, raid);
     for (const r of raid.raiders) {
       if (r.hp <= 0) continue;
       const back = findShortestPath(cave, r.location.nodeId, 'SURFACE');
@@ -542,6 +576,13 @@ function executeRaiderLootOrSmash(
     }
   };
 
+  const carriedEggIds = new Set<string>();
+  for (const c of Object.values(state.critters)) {
+    if (c.caveId === cave.id && c.needs.health > 0 && c.carryingEggId) {
+      carriedEggIds.add(c.carryingEggId);
+    }
+  }
+
   if (raid.motive === 'gold_only') {
     tryStealCategory((id) => id === 'gold');
   } else if (raid.motive === 'treasure') {
@@ -551,7 +592,10 @@ function executeRaiderLootOrSmash(
   } else if (raid.motive === 'eggs') {
     for (const egg of Object.values(state.eggs)) {
       if (egg.caveId !== cave.id || egg.chamberId !== chamberId) continue;
+      if (carriedEggIds.has(egg.id)) continue;
       if (raider.stolenEggIds.length >= 1) break;
+      if (!Array.isArray(raider.stolenEggs)) raider.stolenEggs = [];
+      raider.stolenEggs.push(JSON.parse(JSON.stringify(egg)) as Egg);
       raider.stolenEggIds.push(egg.id);
       delete state.eggs[egg.id];
       pushHitMarker(state, raid, chamberId, t('sim.raids.hitEggStolen'), '#ff8fa3');
@@ -562,6 +606,7 @@ function executeRaiderLootOrSmash(
   } else if (raid.motive === 'exterminate') {
     for (const egg of Object.values(state.eggs)) {
       if (egg.caveId !== cave.id || egg.chamberId !== chamberId) continue;
+      if (carriedEggIds.has(egg.id)) continue;
       delete state.eggs[egg.id];
       raid.smashedEggs += 1;
       pushHitMarker(state, raid, chamberId, t('sim.raids.hitEggSmashed'), '#ff595e');
@@ -648,26 +693,42 @@ function handleDeadRaiderDrops(
       addInventoryInto(dropCh.floorPile, raider.cargo);
       raider.cargo = createEmptyInventory();
     }
-    // Restore stolen eggs back onto chamber floor safely
+    // Restore stolen eggs back onto chamber floor safely (preserving genetics, progress & exposure)
+    const savedEggsById = new Map<string, Egg>();
+    for (const savedEgg of raider.stolenEggs ?? []) {
+      savedEggsById.set(savedEgg.id, savedEgg);
+    }
     for (const eggId of raider.stolenEggIds) {
       if (!state.eggs[eggId]) {
-        state.eggs[eggId] = {
-          id: eggId,
-          caveId: cave.id,
-          chamberId: dropCh.id,
-          nestedSlotIndex: null,
-          viableTicksRemaining: 2400,
-          starterProtected: false,
-          lineageImprint: null,
-          inheritedTraits: null,
-          inheritedSizeOffset: 0,
-          parentNames: null,
-          progress: 0,
-          exposure: { heatTicks: 0, lightTicks: 0, materials: {}, elemental: {} }
-        };
+        const savedEgg = savedEggsById.get(eggId);
+        if (savedEgg) {
+          const restored: Egg = JSON.parse(JSON.stringify(savedEgg));
+          restored.caveId = cave.id;
+          restored.chamberId = dropCh.id;
+          restored.nestedSlotIndex = null;
+          restored.targetNestChamberId = null;
+          restored.targetNestSlotIndex = null;
+          state.eggs[eggId] = restored;
+        } else {
+          state.eggs[eggId] = {
+            id: eggId,
+            caveId: cave.id,
+            chamberId: dropCh.id,
+            nestedSlotIndex: null,
+            viableTicksRemaining: 2400,
+            starterProtected: false,
+            lineageImprint: null,
+            inheritedTraits: null,
+            inheritedSizeOffset: 0,
+            parentNames: null,
+            progress: 0,
+            exposure: { heatTicks: 0, lightTicks: 0, materials: {}, elemental: {} }
+          };
+        }
       }
     }
     raider.stolenEggIds = [];
+    raider.stolenEggs = [];
   }
   raid.raidersDefeated = raid.raiders.filter((r) => r.hp <= 0).length;
 }
@@ -701,6 +762,7 @@ export function stepActiveRaids(state: GameState): void {
   for (const raid of Object.values(state.raids)) {
     const cave = state.caves[raid.caveId];
     if (!cave) {
+      cleanupRaidDefenders(state, raid.caveId, raid);
       finishedIds.push(raid.id);
       continue;
     }
@@ -724,6 +786,7 @@ export function stepActiveRaids(state: GameState): void {
     // 1. Check time-decaying morale / retreat threshold & loot quota
     const livingRaiders = raid.raiders.filter((r) => r.hp > 0);
     if (livingRaiders.length === 0) {
+      cleanupRaidDefenders(state, cave.id, raid);
       finishedIds.push(raid.id);
       continue;
     }
@@ -744,6 +807,7 @@ export function stepActiveRaids(state: GameState): void {
 
     if (raid.phase === 'invading' && (lossFrac >= requiredLossToRetreat || quotaMet)) {
       raid.phase = 'retreating';
+      cleanupRaidDefenders(state, cave.id, raid);
       addLog(
         state,
         quotaMet ? 'warning' : 'good',
@@ -809,14 +873,14 @@ export function stepActiveRaids(state: GameState): void {
 
     // Remove newly trap-killed raiders and check retreat completion
     for (const r of raid.raiders) {
-      if (r.hp <= 0 && (hasAnyItems(r.cargo) || r.stolenEggIds.length > 0)) {
+      if (r.hp <= 0 && (hasAnyItems(r.cargo) || r.stolenEggIds.length > 0 || (r.stolenEggs?.length ?? 0) > 0)) {
         handleDeadRaiderDrops(state, cave, raid, r);
       }
     }
 
-    // Check active defender clashes
+    // Check active defender clashes (skip combat when raiders have been parleyed off)
     const livingAfterTraps = raid.raiders.filter((r) => r.hp > 0);
-    if (livingAfterTraps.length === 0) {
+    if (livingAfterTraps.length === 0 || raid.parleyed) {
       // Fall straight through to raid end condition
     } else if (state.tick >= raid.nextCombatTick) {
       raid.nextCombatTick = state.tick + RAID_COMBAT_INTERVAL_TICKS;
@@ -832,6 +896,15 @@ export function stepActiveRaids(state: GameState): void {
       for (const def of defenders) {
         const retreatHp = getCritterRetreatHealthThreshold(def, cave);
         if (def.needs.health <= retreatHp) {
+          if (def.activity !== 'fleeing' || def.sleepingChamberId !== null) {
+            interruptCritter(state, def, {
+              clearSleep: true,
+              cancelNotionTransfers: 'both',
+              clearRally: true
+            });
+          } else if (Array.isArray(raid.ralliedCritterIds)) {
+            raid.ralliedCritterIds = raid.ralliedCritterIds.filter((id) => id !== def.id);
+          }
           def.activity = 'fleeing';
           continue;
         }
@@ -851,10 +924,22 @@ export function stepActiveRaids(state: GameState): void {
           (r) => r.hp > 0 && adjNodes.has(r.location.nodeId)
         );
         if (!targetRaider) {
-          if (def.activity === 'fighting') def.activity = 'idle';
+          const isRalliedForActiveRaid =
+            raid.phase === 'invading' &&
+            Array.isArray(raid.ralliedCritterIds) &&
+            raid.ralliedCritterIds.includes(def.id);
+          if (def.activity === 'fighting' && !isRalliedForActiveRaid) {
+            def.activity = 'idle';
+          }
           continue;
         }
 
+        if (def.activity !== 'fighting' || def.sleepingChamberId !== null) {
+          interruptCritter(state, def, {
+            clearSleep: true,
+            cancelNotionTransfers: 'both'
+          });
+        }
         def.activity = 'fighting';
         const domain = hasRanged ? 'throwing' : hasMelee ? 'smacking' : 'wrassling';
         const skill = getEffectiveDomainSkill(def, domain);
@@ -926,11 +1011,7 @@ export function stepActiveRaids(state: GameState): void {
         );
       }
       // Reset defenders back to idle cleanly
-      for (const c of Object.values(state.critters)) {
-        if (c.caveId === cave.id && (c.activity === 'fighting' || c.activity === 'fleeing')) {
-          c.activity = 'idle';
-        }
-      }
+      cleanupRaidDefenders(state, cave.id, raid);
       syncCaveStockpiles(cave, state.critters);
     }
   }

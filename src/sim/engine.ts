@@ -8,6 +8,7 @@ import { GameState } from '../types/state';
 import { stepBreedingAndSexCycles } from './breeding';
 import { stepCaveEnvironment } from './environment';
 import { stepEggIncubation, stepHatchlingMaturation } from './incubation';
+import { sanitizeColonyInvariants } from './invariants';
 import { stepJobBoardAssignments } from './jobs';
 import { stepPassiveCaveLogistics } from './logistics';
 import { stepActiveMissions } from './missions';
@@ -43,6 +44,7 @@ export function stepSimulation(state: GameState): void {
 
   // 1Hz Colony Job Board polling for unpinned Free-Agent critters & low-food auto-foraging
   if (state.tick % JOB_BOARD_POLL_INTERVAL_TICKS === 0) {
+    sanitizeColonyInvariants(state);
     stepJobBoardAssignments(state);
   }
 

@@ -33,6 +33,7 @@ import {
   WorldState
 } from '../types/state';
 import { distance2D, isInsideMountain, updatePocketVisibility } from './graph';
+import { removeNotionTransfers } from './invariants';
 import {
   addItemCount,
   createChamberSlot,
@@ -84,42 +85,7 @@ export function wipeNotionFromAllCritters(state: GameState, defId: string): void
   state.progression.notions = state.progression.notions.filter((n) => n.defId !== defId);
 
   for (const cave of Object.values(state.caves)) {
-    if (!Array.isArray(cave.notionTransfers) || cave.notionTransfers.length === 0) continue;
-    const cancelled = cave.notionTransfers.filter((t) => t.defId === defId);
-    if (cancelled.length === 0) continue;
-
-    cave.notionTransfers = cave.notionTransfers.filter((t) => t.defId !== defId);
-    for (const transfer of cancelled) {
-      const submitter = state.critters[transfer.submitterId];
-      if (submitter && submitter.activity === 'conveying_notion') {
-        submitter.activity = 'idle';
-        if (
-          submitter.assignment.mode === 'chamber' &&
-          !submitter.assignment.pinned &&
-          submitter.assignment.targetId === transfer.workshopChamberId &&
-          submitter.assignment.slotIndex === transfer.workshopSlotIndex
-        ) {
-          submitter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
-        }
-      }
-
-      const shaman = state.critters[transfer.shamanId];
-      if (
-        shaman &&
-        shaman.activity === 'receiving_notion' &&
-        !cave.notionTransfers.some((other) => other.shamanId === shaman.id)
-      ) {
-        shaman.activity = 'idle';
-        if (
-          shaman.assignment.mode === 'chamber' &&
-          !shaman.assignment.pinned &&
-          shaman.assignment.targetId === transfer.workshopChamberId &&
-          shaman.assignment.slotIndex === transfer.workshopSlotIndex
-        ) {
-          shaman.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
-        }
-      }
-    }
+    removeNotionTransfers(state, cave, (t) => t.defId === defId);
   }
 }
 
