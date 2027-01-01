@@ -33,7 +33,6 @@ const VISUAL_ID_ALIASES: Record<string, string> = {
   meat: 'food',
   sweetroot: 'food',
   dragonFood: 'food',
-  cold_egg: 'food',
   vines: 'wood',
   leaves: 'wood',
   bones: 'stone',

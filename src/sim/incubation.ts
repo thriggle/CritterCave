@@ -3,28 +3,90 @@ import {
   EGG_EXPOSURE_HEAT_THRESHOLD,
   EGG_EXPOSURE_LIGHT_THRESHOLD,
   EGG_EXPOSURE_MATERIAL_THRESHOLD,
-  EGG_INCUBATION_TICKS,
-  EGG_NEST_CAREGIVER_SPEED_BONUS,
   HATCHLING_MATURATION_TICKS,
   HATCHLING_START_SIZE
 } from '../data/constants';
-import { INCUBATION_RULE_DEFS, INCUBATION_RULES, IncubationRuleDef } from '../data/incubation';
+import {
+  classifyIncubationQuality,
+  getEggIncubationEvenRatio,
+  INCUBATION_RULE_DEFS,
+  INCUBATION_RULES,
+  INCUBATION_TUNING,
+  IncubationRuleDef
+} from '../data/incubation';
 import { t } from '../data/strings';
 import {
-  Cave,
   Chamber,
   CognitiveDomain,
   Critter,
   Egg,
   EggExposure,
   GameState,
+  IncubationQuality,
   TraitKey
 } from '../types/state';
 import { addLog, createCritterEntity } from './factory';
 import { trySparkNotionFromObservation } from './progression';
-import { addItemCount } from './resources';
 import { nextInt } from './rng';
 import { addDomainExperience, recordWitnessedEvent } from './stats';
+
+const ALL_TRAIT_KEYS: TraitKey[] = [
+  'imagination',
+  'awareness',
+  'selfReflection',
+  'rationality',
+  'bravery'
+];
+
+export function findEggNestCaregiver(
+  state: GameState,
+  caveId: string,
+  chamberId: string,
+  slotIndex: number
+): Critter | undefined {
+  return Object.values(state.critters).find(
+    (c) =>
+      c.caveId === caveId &&
+      c.needs.health > 0 &&
+      c.role !== 'hatchling' &&
+      c.location.chamberId === chamberId &&
+      !c.location.movingToChamberId &&
+      c.activity === 'working' &&
+      c.assignment.mode === 'chamber' &&
+      c.assignment.targetId === chamberId &&
+      c.assignment.slotIndex === slotIndex
+  );
+}
+
+function getIncubationQualityLabel(quality: IncubationQuality): string {
+  switch (quality) {
+    case 'runt':
+      return t('common.incubationQuality.runt');
+    case 'robust':
+      return t('common.incubationQuality.robust');
+    default:
+      return t('common.incubationQuality.normal');
+  }
+}
+
+function rollIncubationTraitDeltas(
+  state: GameState,
+  quality: IncubationQuality
+): Partial<Record<TraitKey, number>> | undefined {
+  const tier = INCUBATION_TUNING.tiers[quality];
+  if (!tier || tier.traitDelta === 0 || tier.traitCount <= 0) {
+    return undefined;
+  }
+  const pool = [...ALL_TRAIT_KEYS];
+  const deltas: Partial<Record<TraitKey, number>> = {};
+  const picks = Math.min(tier.traitCount, pool.length);
+  for (let i = 0; i < picks; i++) {
+    const idx = nextInt(state, 0, pool.length - 1);
+    const [key] = pool.splice(idx, 1);
+    deltas[key] = tier.traitDelta;
+  }
+  return deltas;
+}
 
 export function resolveIncubationRule(
   exposure: EggExposure,
@@ -250,14 +312,6 @@ export function moveEggToChamber(
   return { ok: true };
 }
 
-function caveHasBuiltEggNest(cave: Cave): boolean {
-  return Object.values(cave.chambers).some(
-    (ch) =>
-      ch.excavated &&
-      ch.slots.some((s) => s.component === 'egg_nest' && !s.buildingComponent)
-  );
-}
-
 function resolveMaturationRuleWithImprint(
   critter: Critter,
   unlockedFacts: string[]
@@ -309,11 +363,15 @@ function resolveMaturationRuleWithImprint(
 }
 
 /**
- * Per-tick Egg Nest incubation, Lineage Imprint hatching, & un-nested floor-egg cooling pass:
- * - Un-nested floor eggs (`nestedSlotIndex === null`) cool over ~3 days into edible `cold_egg`
- *   rations on `floorPile` (Day 1 starter clutch stays `starterProtected` until first Egg Nest is built).
- * - Nestled eggs inside a built `'egg_nest'` slot advance `0 -> 100` and accumulate environmental
- *   & material exposure.
+ * Per-tick Egg incubation, even vs. uneven tending tracking, & Lineage Imprint hatching:
+ * - Eggs nestled inside a built `'egg_nest'` slot (within slot capacity) with an active adult
+ *   caregiver assigned to THAT slot advance at 1.0x speed, accumulating `evenIncubationTicks`
+ *   and 1.0 environmental exposure per tick.
+ * - All other non-carried eggs (un-nested floor eggs, untended nests, or overflow beyond nest
+ *   capacity) advance at `untendedSpeedMultiplier` (0.25x), accumulating `unevenIncubationTicks`
+ *   and 0.25 environmental exposure per tick.
+ * - On hatch, progress-weighted evenness ratio determines the non-heritable incubation tier
+ *   (`runt` < 30%, `normal` 30-79%, `robust` >= 80%) affecting size and 2 random traits.
  */
 export function stepEggIncubation(state: GameState): void {
   const eggsList = Object.values(state.eggs);
@@ -326,225 +384,201 @@ export function stepEggIncubation(state: GameState): void {
     }
   }
 
-  // Lift Day 1 starter protection once a cave has built its first Egg Nest
-  for (const cave of Object.values(state.caves)) {
-    if (caveHasBuiltEggNest(cave)) {
-      for (const egg of eggsList) {
-        if (egg.caveId === cave.id && egg.starterProtected) {
-          egg.starterProtected = false;
-        }
-      }
-    }
-  }
+  const baseTicks = Math.max(1, INCUBATION_TUNING.baseIncubationTicks);
+  const untendedMult = INCUBATION_TUNING.untendedSpeedMultiplier;
+  const nestCapacity = Math.max(1, COMPONENT_CATALOG.egg_nest.eggCapacity);
+  const activeCountBySlot = new Map<string, number>();
 
-  // 1. Step un-nested floor eggs (cooling into cold_egg after ~3 days if neglected)
   for (const egg of eggsList) {
     if (carriedEggIds.has(egg.id)) continue;
     const cave = state.caves[egg.caveId];
     const chamber = cave?.chambers[egg.chamberId];
-    if (!cave || !chamber) continue;
+    if (!cave || !chamber || !chamber.excavated) continue;
 
     // Validate nestedSlotIndex still points to an active built egg_nest
+    let inActiveNestSeat = false;
     if (egg.nestedSlotIndex !== null) {
       const slot = chamber.slots[egg.nestedSlotIndex];
       if (!slot || slot.component !== 'egg_nest' || slot.buildingComponent) {
         egg.nestedSlotIndex = null;
-      }
-    }
-
-    if (egg.nestedSlotIndex === null) {
-      if (!egg.starterProtected) {
-        egg.viableTicksRemaining = Math.max(0, (egg.viableTicksRemaining ?? 3600) - 1);
-        if (egg.viableTicksRemaining <= 0) {
-          delete state.eggs[egg.id];
-          addItemCount(chamber.floorPile, 'cold_egg', 1);
-          addLog(
-            state,
-            'warning',
-            t('sim.incubation.logCooled', { chamber: chamber.name })
-          );
+      } else {
+        const slotKey = `${cave.id}::${chamber.id}::${slot.index}`;
+        const used = activeCountBySlot.get(slotKey) ?? 0;
+        if (used < nestCapacity) {
+          activeCountBySlot.set(slotKey, used + 1);
+          inActiveNestSeat = true;
         }
       }
     }
-  }
 
-  // 2. Step nestled eggs grouped by chamber
-  const nestedByChamber = new Map<string, Egg[]>();
-  for (const egg of Object.values(state.eggs)) {
-    if (carriedEggIds.has(egg.id) || egg.nestedSlotIndex === null) continue;
-    const key = `${egg.caveId}::${egg.chamberId}`;
-    const list = nestedByChamber.get(key);
-    if (list) list.push(egg);
-    else nestedByChamber.set(key, [egg]);
-  }
+    const caregiver =
+      inActiveNestSeat && egg.nestedSlotIndex !== null
+        ? findEggNestCaregiver(state, cave.id, chamber.id, egg.nestedSlotIndex)
+        : undefined;
+    const isTended = Boolean(caregiver);
+    const speedMult = isTended ? 1 : untendedMult;
 
-  for (const group of nestedByChamber.values()) {
-    const sample = group[0];
-    const cave = state.caves[sample.caveId];
-    const chamber = cave?.chambers[sample.chamberId];
-    if (!cave || !chamber || !chamber.excavated) continue;
-
-    const eggNestSlots = chamber.slots.filter(
-      (s) => s.component === 'egg_nest' && !s.buildingComponent
-    );
-    if (eggNestSlots.length === 0) continue;
-
-    const totalEggCap = eggNestSlots.reduce(
-      (sum) => sum + Math.max(1, COMPONENT_CATALOG.egg_nest.eggCapacity),
-      0
-    );
-    const activeEggs = group.slice(0, totalEggCap);
-
-    const caregiver = Object.values(state.critters).find(
-      (c) =>
-        c.caveId === cave.id &&
-        c.needs.health > 0 &&
-        c.role !== 'hatchling' &&
-        c.location.chamberId === chamber.id &&
-        !c.location.movingToChamberId &&
-        c.activity === 'working' &&
-        c.assignment.mode === 'chamber' &&
-        c.assignment.targetId === chamber.id &&
-        (c.assignment.slotIndex === null ||
-          eggNestSlots.some((s) => s.index === c.assignment.slotIndex))
-    );
-
-    const speedMult = caregiver ? 1 + EGG_NEST_CAREGIVER_SPEED_BONUS : 1;
-    const progressDelta = (100 / EGG_INCUBATION_TICKS) * speedMult;
-
-    for (const egg of activeEggs) {
-      if (chamber.env.heat >= EGG_EXPOSURE_HEAT_THRESHOLD) {
-        egg.exposure.heatTicks += 1;
-      }
-      if (chamber.env.light >= EGG_EXPOSURE_LIGHT_THRESHOLD) {
-        egg.exposure.lightTicks += 1;
-      }
-      for (const [mat, intensity] of Object.entries(chamber.env.materialInfluence)) {
-        if (intensity !== undefined && intensity >= EGG_EXPOSURE_MATERIAL_THRESHOLD) {
-          egg.exposure.materials[mat] = (egg.exposure.materials[mat] ?? 0) + 1;
-        }
-      }
-      if (chamber.env.elementalTag !== 'none') {
-        const tag = chamber.env.elementalTag;
-        egg.exposure.elemental[tag] = (egg.exposure.elemental[tag] ?? 0) + 1;
-      }
-
-      egg.progress = Math.min(100, egg.progress + progressDelta);
-
-      if (egg.progress >= 100) {
-        const envHatchRule = resolveIncubationRule(
-          egg.exposure,
-          state.progression.facts,
-          {},
-          'hatching'
-        );
-        const isDragon = envHatchRule?.archetype === 'dragon_hatchling';
-        const usedImprint = !isDragon && egg.lineageImprint !== null;
-
-        const imprintRule = usedImprint
-          ? INCUBATION_RULE_DEFS.find(
-              (d) =>
-                d.archetype === egg.lineageImprint!.archetype &&
-                !d.requiredFact &&
-                (!d.minDietTags || Object.keys(d.minDietTags).length === 0)
-            )
-          : null;
-
-        const hatchRule = isDragon ? envHatchRule : usedImprint ? imprintRule : envHatchRule;
-        const archetype = isDragon
-          ? 'dragon_hatchling'
-          : usedImprint
-            ? egg.lineageImprint!.archetype
-            : hatchRule?.archetype ?? 'base';
-        const scaleColor = isDragon
-          ? hatchRule?.scaleColor ?? '#d9415d'
-          : usedImprint
-            ? egg.lineageImprint!.scaleColor
-            : deriveScaleColorFromExposure(egg.exposure, hatchRule?.scaleColor);
-        const exposureClone: EggExposure = JSON.parse(JSON.stringify(egg.exposure));
-
-        delete state.eggs[egg.id];
-
-        const hatchling = createCritterEntity(state, {
-          caveId: cave.id,
-          chamberId: chamber.id,
-          role: 'hatchling',
-          scaleColor,
-          size: HATCHLING_START_SIZE,
-          sex: egg.guaranteedSex ?? undefined,
-          parentNames: egg.parentNames ?? null
-        });
-        hatchling.archetype = archetype;
-        hatchling.imprintedArchetype = usedImprint ? egg.lineageImprint!.archetype : null;
-        hatchling.geneticSizeOffset = egg.inheritedSizeOffset ?? 0;
-        if (egg.inheritedTraits) {
-          hatchling.traits = { ...egg.inheritedTraits };
-        }
-        hatchling.eggExposure = exposureClone;
-        hatchling.dietExposure = {};
-        hatchling.preferredFoodTags = [...(hatchRule?.preferredFoodTags ?? [])];
-        hatchling.requiredFoodTags = [...(hatchRule?.requiredFoodTags ?? [])];
-        hatchling.growthProgress = 0;
-        state.critters[hatchling.id] = hatchling;
-
-        if (usedImprint) {
-          const observer =
-            caregiver ??
-            Object.values(state.critters).find(
-              (c) => c.caveId === cave.id && c.needs.health > 0 && c.role !== 'hatchling'
-            );
-          if (observer) {
-            recordWitnessedEvent(
-              state,
-              observer,
-              'arcane',
-              'imprinted_hatch',
-              t('sim.incubation.witnessImprinted', { name: hatchling.name, arch: archetype })
-            );
-            trySparkNotionFromObservation(state, observer, 'imprinted_hatch');
-          }
-        }
-
-        addLog(
-          state,
-          'discovery',
-          t('sim.incubation.logHatch', {
-            chamber: chamber.name,
-            name: hatchling.name,
-            sex: hatchling.sex === 'male' ? t('common.maleSymbol') : t('common.femaleSymbol'),
-            arch: archetype,
-            imprint: usedImprint ? t('sim.incubation.hatchImprintTag') : ''
-          }),
-          {
-            kind: 'hatch',
-            title: t('sim.incubation.hatchTitle', { name: hatchling.name }),
-            detail: t('sim.incubation.hatchDetail', {
-              arch: archetype,
-              sex: hatchling.sex === 'male' ? t('common.maleLabel') : t('common.femaleLabel'),
-              imprint: usedImprint ? t('sim.incubation.hatchImprintDetail') : '',
-              parents: hatchling.parentNames
-                ? t('sim.incubation.hatchParentsDetail', {
-                    parentA: hatchling.parentNames[0],
-                    parentB: hatchling.parentNames[1]
-                  })
-                : '',
-              chamber: chamber.name
-            }),
-            focusEntity: { type: 'critter', id: hatchling.id, label: hatchling.name }
-          }
-        );
-      }
+    if (isTended) {
+      egg.evenIncubationTicks = (egg.evenIncubationTicks ?? 0) + 1;
+    } else {
+      egg.unevenIncubationTicks = (egg.unevenIncubationTicks ?? 0) + 1;
     }
 
-    for (const slot of eggNestSlots) {
-      const slotEggs = Object.values(state.eggs).filter(
-        (e) =>
-          e.caveId === cave.id &&
-          e.chamberId === chamber.id &&
-          e.nestedSlotIndex === slot.index
+    if (chamber.env.heat >= EGG_EXPOSURE_HEAT_THRESHOLD) {
+      egg.exposure.heatTicks += speedMult;
+    }
+    if (chamber.env.light >= EGG_EXPOSURE_LIGHT_THRESHOLD) {
+      egg.exposure.lightTicks += speedMult;
+    }
+    for (const [mat, intensity] of Object.entries(chamber.env.materialInfluence)) {
+      if (intensity !== undefined && intensity >= EGG_EXPOSURE_MATERIAL_THRESHOLD) {
+        egg.exposure.materials[mat] = (egg.exposure.materials[mat] ?? 0) + speedMult;
+      }
+    }
+    if (chamber.env.elementalTag !== 'none') {
+      const tag = chamber.env.elementalTag;
+      egg.exposure.elemental[tag] = (egg.exposure.elemental[tag] ?? 0) + speedMult;
+    }
+
+    egg.progress = Math.min(100, egg.progress + (100 / baseTicks) * speedMult);
+
+    if (egg.progress >= 100) {
+      const evenRatio = getEggIncubationEvenRatio(egg);
+      const quality = classifyIncubationQuality(evenRatio);
+      const tier = INCUBATION_TUNING.tiers[quality];
+      const incSizeOffset = tier?.sizeOffset ?? 0;
+      const incTraitDeltas = rollIncubationTraitDeltas(state, quality);
+      const startSize = Number(Math.max(0.42, HATCHLING_START_SIZE + incSizeOffset).toFixed(2));
+      const evenPct = Math.round(evenRatio * 100);
+      const qualityLabel = getIncubationQualityLabel(quality);
+
+      const envHatchRule = resolveIncubationRule(
+        egg.exposure,
+        state.progression.facts,
+        {},
+        'hatching'
       );
-      const maxProg = slotEggs.length > 0 ? Math.max(...slotEggs.map((e) => e.progress)) : 0;
-      slot.workProgress = Math.min(100, maxProg);
+      const isDragon = envHatchRule?.archetype === 'dragon_hatchling';
+      const usedImprint = !isDragon && egg.lineageImprint !== null;
+
+      const imprintRule = usedImprint
+        ? INCUBATION_RULE_DEFS.find(
+            (d) =>
+              d.archetype === egg.lineageImprint!.archetype &&
+              !d.requiredFact &&
+              (!d.minDietTags || Object.keys(d.minDietTags).length === 0)
+          )
+        : null;
+
+      const hatchRule = isDragon ? envHatchRule : usedImprint ? imprintRule : envHatchRule;
+      const archetype = isDragon
+        ? 'dragon_hatchling'
+        : usedImprint
+          ? egg.lineageImprint!.archetype
+          : hatchRule?.archetype ?? 'base';
+      const scaleColor = isDragon
+        ? hatchRule?.scaleColor ?? '#d9415d'
+        : usedImprint
+          ? egg.lineageImprint!.scaleColor
+          : deriveScaleColorFromExposure(egg.exposure, hatchRule?.scaleColor);
+      const exposureClone: EggExposure = JSON.parse(JSON.stringify(egg.exposure));
+
+      delete state.eggs[egg.id];
+
+      const hatchling = createCritterEntity(state, {
+        caveId: cave.id,
+        chamberId: chamber.id,
+        role: 'hatchling',
+        scaleColor,
+        size: startSize,
+        sex: egg.guaranteedSex ?? undefined,
+        parentNames: egg.parentNames ?? null
+      });
+      hatchling.archetype = archetype;
+      hatchling.imprintedArchetype = usedImprint ? egg.lineageImprint!.archetype : null;
+      hatchling.geneticSizeOffset = egg.inheritedSizeOffset ?? 0;
+      hatchling.incubationQuality = quality;
+      hatchling.incubationSizeOffset = incSizeOffset;
+      if (incTraitDeltas) {
+        hatchling.incubationTraitDeltas = incTraitDeltas;
+      }
+      if (egg.inheritedTraits) {
+        hatchling.traits = { ...egg.inheritedTraits };
+      }
+      hatchling.eggExposure = exposureClone;
+      hatchling.dietExposure = {};
+      hatchling.preferredFoodTags = [...(hatchRule?.preferredFoodTags ?? [])];
+      hatchling.requiredFoodTags = [...(hatchRule?.requiredFoodTags ?? [])];
+      hatchling.growthProgress = 0;
+      state.critters[hatchling.id] = hatchling;
+
+      if (usedImprint) {
+        const observer =
+          caregiver ??
+          Object.values(state.critters).find(
+            (c) => c.caveId === cave.id && c.needs.health > 0 && c.role !== 'hatchling'
+          );
+        if (observer) {
+          recordWitnessedEvent(
+            state,
+            observer,
+            'arcane',
+            'imprinted_hatch',
+            t('sim.incubation.witnessImprinted', { name: hatchling.name, arch: archetype })
+          );
+          trySparkNotionFromObservation(state, observer, 'imprinted_hatch');
+        }
+      }
+
+      addLog(
+        state,
+        'discovery',
+        t('sim.incubation.logHatch', {
+          chamber: chamber.name,
+          name: hatchling.name,
+          sex: hatchling.sex === 'male' ? t('common.maleSymbol') : t('common.femaleSymbol'),
+          arch: archetype,
+          imprint: usedImprint ? t('sim.incubation.hatchImprintTag') : '',
+          quality: qualityLabel
+        }),
+        {
+          kind: 'hatch',
+          title: t('sim.incubation.hatchTitle', { name: hatchling.name }),
+          detail: t('sim.incubation.hatchDetail', {
+            arch: archetype,
+            sex: hatchling.sex === 'male' ? t('common.maleLabel') : t('common.femaleLabel'),
+            imprint: usedImprint ? t('sim.incubation.hatchImprintDetail') : '',
+            quality: qualityLabel,
+            evenPct,
+            parents: hatchling.parentNames
+              ? t('sim.incubation.hatchParentsDetail', {
+                  parentA: hatchling.parentNames[0],
+                  parentB: hatchling.parentNames[1]
+                })
+              : '',
+            chamber: chamber.name
+          }),
+          focusEntity: { type: 'critter', id: hatchling.id, label: hatchling.name }
+        }
+      );
+    }
+  }
+
+  // Sync slot workProgress indicators for every built egg_nest slot
+  for (const cave of Object.values(state.caves)) {
+    for (const chamber of Object.values(cave.chambers)) {
+      if (!chamber.excavated) continue;
+      for (const slot of chamber.slots) {
+        if (slot.component !== 'egg_nest' || slot.buildingComponent) continue;
+        const slotEggs = Object.values(state.eggs).filter(
+          (e) =>
+            e.caveId === cave.id &&
+            e.chamberId === chamber.id &&
+            e.nestedSlotIndex === slot.index
+        );
+        const maxProg = slotEggs.length > 0 ? Math.max(...slotEggs.map((e) => e.progress)) : 0;
+        slot.workProgress = Math.min(100, maxProg);
+      }
     }
   }
 }
@@ -566,13 +600,15 @@ export function stepHatchlingMaturation(state: GameState): void {
 
     const previewRule = resolveMaturationRuleWithImprint(critter, state.progression.facts);
     const sizeOffset = critter.geneticSizeOffset ?? 0;
+    const incSizeOffset = critter.incubationSizeOffset ?? 0;
+    const startSize = Math.max(0.42, HATCHLING_START_SIZE + incSizeOffset);
     const targetAdultSize = Math.max(
-      0.78,
-      Math.min(1.4, (previewRule?.adultSize ?? 1.0) + sizeOffset)
+      0.68,
+      Math.min(1.5, (previewRule?.adultSize ?? 1.0) + sizeOffset + incSizeOffset)
     );
     const progressRatio = critter.growthProgress / 100;
     critter.size = Number(
-      (HATCHLING_START_SIZE + (targetAdultSize - HATCHLING_START_SIZE) * progressRatio).toFixed(2)
+      (startSize + (targetAdultSize - startSize) * progressRatio).toFixed(2)
     );
 
     if (critter.growthProgress >= 100) {

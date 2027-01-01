@@ -401,4 +401,68 @@ describe('Inspector Collapse Controls', () => {
     expect(confirmHtml).toContain('data-action="confirm-collapse-chamber"');
     expect(confirmHtml).toContain('data-action="cancel-collapse-chamber"');
   });
+
+  it('shows egg tending state immediately, gates quality forecast behind shell_heraldry, and displays hatched quality on critter', () => {
+    const started = startQuickStartDay1(createTitleGameState(9105), ['trapped_critter']);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const cave = state.caves[state.activeCaveId];
+    const dig = planFreeformChamberDig(state, 'chamber_starter', { x: 458, y: 325 }, 'small');
+    expect(dig.ok).toBe(true);
+    if (!dig.ok) return;
+    const nursery = cave.chambers[dig.chamberId];
+    nursery.excavated = true;
+    nursery.digProgress = 100;
+    nursery.slots[0].component = 'egg_nest';
+
+    state.eggs = {};
+    const egg = createEggEntity(state, cave.id, nursery.id, {
+      nestedSlotIndex: 0,
+      evenIncubationTicks: 900,
+      unevenIncubationTicks: 400
+    });
+    egg.progress = 42;
+    state.eggs[egg.id] = egg;
+    state.selectedEntity = { type: 'chamber', id: nursery.id };
+
+    // Untended without shell_heraldry -> shows Untended 0.25×, hides numeric forecast
+    const untendedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(untendedHtml).toContain(t('inspector.chamber.eggNestedUntended', { slot: 1 }));
+    expect(untendedHtml).toContain(t('inspector.chamber.eggQualityUnread'));
+
+    // Staff caregiver + unlock shell_heraldry -> shows Tended 1.0× and Robust (90% even • 900t even / 400t uneven)
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    worker.location.chamberId = nursery.id;
+    worker.location.movingToChamberId = null;
+    worker.activity = 'working';
+    worker.assignment = { mode: 'chamber', targetId: nursery.id, slotIndex: 0, pinned: true };
+    state.progression.facts.push('shell_heraldry');
+
+    const tendedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(tendedHtml).toContain(t('inspector.chamber.eggNestedTended', { slot: 1 }));
+    expect(tendedHtml).toContain('90% even');
+    expect(tendedHtml).toContain('900t even / 400t uneven');
+
+    // Hatched critter displays incubation quality & epigenetic trait deltas
+    worker.incubationQuality = 'robust';
+    worker.incubationTraitDeltas = { bravery: 1, awareness: 1 };
+    state.selectedEntity = { type: 'critter', id: worker.id };
+    const critterHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(critterHtml).toContain(t('common.incubationQuality.robust'));
+    expect(critterHtml).toContain('bravery +1, awareness +1');
+  });
 });

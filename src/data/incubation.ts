@@ -1,5 +1,50 @@
-import { CognitiveDomain, Critter, EggExposure, MaterialTag, TraitKey } from '../types/state';
+import {
+  CognitiveDomain,
+  Critter,
+  Egg,
+  EggExposure,
+  IncubationQuality,
+  MaterialTag,
+  TraitKey
+} from '../types/state';
 import rawIncubationCatalog from './catalog/incubation.json';
+
+export interface IncubationTierTuning {
+  minRatio?: number;
+  maxRatioExclusive?: number;
+  sizeOffset: number;
+  traitDelta: number;
+  traitCount: number;
+}
+
+export interface IncubationTuning {
+  baseIncubationTicks: number;
+  untendedSpeedMultiplier: number;
+  tiers: Record<IncubationQuality, IncubationTierTuning>;
+}
+
+export const INCUBATION_TUNING: IncubationTuning = cloneJson(
+  (rawIncubationCatalog as unknown as { incubationTuning: IncubationTuning }).incubationTuning
+);
+
+export function getEggIncubationEvenRatio(
+  egg: Pick<Egg, 'evenIncubationTicks' | 'unevenIncubationTicks'>
+): number {
+  const even = Math.max(0, egg.evenIncubationTicks ?? 0);
+  const uneven = Math.max(0, egg.unevenIncubationTicks ?? 0);
+  const mult = INCUBATION_TUNING.untendedSpeedMultiplier;
+  const totalWeighted = even + uneven * mult;
+  if (totalWeighted <= 0) return 0;
+  return even / totalWeighted;
+}
+
+export function classifyIncubationQuality(evenRatio: number): IncubationQuality {
+  const runtMax = INCUBATION_TUNING.tiers.runt.maxRatioExclusive ?? 0.3;
+  const robustMin = INCUBATION_TUNING.tiers.robust.minRatio ?? 0.8;
+  if (evenRatio < runtMax) return 'runt';
+  if (evenRatio >= robustMin) return 'robust';
+  return 'normal';
+}
 
 export interface IncubationRuleDef {
   id: string;

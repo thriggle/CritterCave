@@ -193,6 +193,24 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     }
   }
 
+  for (const [eggId, egg] of Object.entries(state.eggs)) {
+    if (!isPlainObject(egg)) {
+      return { ok: false, error: t('save.error.malformedEgg', { eggId }) };
+    }
+    if (
+      egg.evenIncubationTicks !== undefined &&
+      (!isFiniteNumber(egg.evenIncubationTicks) || egg.evenIncubationTicks < 0)
+    ) {
+      return { ok: false, error: t('save.error.invalidEggTicks', { eggId }) };
+    }
+    if (
+      egg.unevenIncubationTicks !== undefined &&
+      (!isFiniteNumber(egg.unevenIncubationTicks) || egg.unevenIncubationTicks < 0)
+    ) {
+      return { ok: false, error: t('save.error.invalidEggTicks', { eggId }) };
+    }
+  }
+
   const cleanClone: SaveFile = JSON.parse(JSON.stringify(raw));
   if (!isPlainObject(cleanClone.state.raids)) {
     cleanClone.state.raids = {};
@@ -218,6 +236,25 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     if (typeof critter.birthTick !== 'number' || !Number.isFinite(critter.birthTick) || critter.birthTick < 0) {
       critter.birthTick = 0;
     }
+  }
+  for (const egg of Object.values(cleanClone.state.eggs)) {
+    if (
+      typeof egg.evenIncubationTicks !== 'number' ||
+      !Number.isFinite(egg.evenIncubationTicks) ||
+      egg.evenIncubationTicks < 0
+    ) {
+      egg.evenIncubationTicks = 0;
+    }
+    if (
+      typeof egg.unevenIncubationTicks !== 'number' ||
+      !Number.isFinite(egg.unevenIncubationTicks) ||
+      egg.unevenIncubationTicks < 0
+    ) {
+      egg.unevenIncubationTicks = 0;
+    }
+    const legacyEgg = egg as unknown as Record<string, unknown>;
+    delete legacyEgg.viableTicksRemaining;
+    delete legacyEgg.starterProtected;
   }
   return { ok: true, saveFile: cleanClone };
 }

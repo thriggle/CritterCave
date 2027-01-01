@@ -2,11 +2,13 @@ import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../data/components';
 import { TICKS_PER_DAY, CLAYWORKS_INSCRIBE_COST, MAX_TRAPS_PER_TUNNEL } from '../data/constants';
 import { INTRO_LOOT_CATALOG } from '../data/introMap';
 import { getItemCategory, getItemDef, ItemDefinition } from '../data/items';
+import { classifyIncubationQuality, getEggIncubationEvenRatio } from '../data/incubation';
 import { FACT_CATALOG, NOTION_CATALOG, TABLET_CATALOG } from '../data/progression';
 import { t } from '../data/strings';
 import { escapeHtml } from './escapeHtml';
 import { DigInteractionTool } from '../render/caveRenderer';
 import { getRemainingSexShiftTicks } from '../sim/breeding';
+import { findEggNestCaregiver } from '../sim/incubation';
 import { canGrabCurrentIntroLoot, canMoveIntroNode, getIntroNeighbors } from '../sim/intro';
 import { calculateCaveFoodReserve, ensureCritterJobDuties } from '../sim/jobs';
 import {
@@ -1060,6 +1062,9 @@ function renderChamberInspector(
           .map((egg, idx) => {
             const pct = Math.max(0, Math.min(100, Math.floor(egg.progress)));
             const isNested = egg.nestedSlotIndex !== null;
+            const isTended =
+              isNested &&
+              Boolean(findEggNestCaregiver(state, cave.id, chamber.id, egg.nestedSlotIndex!));
             const elemParts = Object.entries(egg.exposure.elemental)
               .filter(([, v]) => v > 0)
               .map(([k, v]) => `${k}:${Math.floor(v)}t`)
@@ -1068,11 +1073,27 @@ function renderChamberInspector(
               .filter(([, v]) => (v ?? 0) > 0)
               .map(([k, v]) => `${k}:${Math.floor(v ?? 0)}t`)
               .join(' ');
-            const viabilityText = isNested
-              ? t('inspector.chamber.eggNested', { slot: egg.nestedSlotIndex! + 1 })
-              : egg.starterProtected
-                ? t('inspector.chamber.eggStarterProtected')
-                : t('inspector.chamber.eggCooling', { days: ((egg.viableTicksRemaining ?? 0) / TICKS_PER_DAY).toFixed(1) });
+            const statusText = !isNested
+              ? t('inspector.chamber.eggFloorStatus')
+              : isTended
+                ? t('inspector.chamber.eggNestedTended', { slot: egg.nestedSlotIndex! + 1 })
+                : t('inspector.chamber.eggNestedUntended', { slot: egg.nestedSlotIndex! + 1 });
+            const evenRatio = getEggIncubationEvenRatio(egg);
+            const forecastTier = classifyIncubationQuality(evenRatio);
+            const forecastLabel =
+              forecastTier === 'runt'
+                ? t('common.incubationQuality.runt')
+                : forecastTier === 'robust'
+                  ? t('common.incubationQuality.robust')
+                  : t('common.incubationQuality.normal');
+            const forecastText = knowsShellHeraldry
+              ? t('inspector.chamber.eggQualityForecast', {
+                  quality: forecastLabel,
+                  pct: Math.round(evenRatio * 100),
+                  even: Math.floor(egg.evenIncubationTicks ?? 0),
+                  uneven: Math.floor(egg.unevenIncubationTicks ?? 0)
+                })
+              : t('inspector.chamber.eggQualityUnread');
             const imprintText = knowsShellHeraldry
               ? egg.lineageImprint
                 ? t('inspector.chamber.eggMottlingImprint', { arch: egg.lineageImprint.archetype.toUpperCase() })
@@ -1085,12 +1106,15 @@ function renderChamberInspector(
               <div style="padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);display:flex;flex-direction:column;gap:4px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
                   <strong>${t('inspector.chamber.eggTitle', { num: idx + 1, id: egg.id })}</strong>
-                  <span class="badge ${isNested ? 'badge-pos' : ''}">
-                    ${isNested ? t('common.percent', { pct }) : viabilityText}
+                  <span class="badge ${isTended ? 'badge-pos' : ''}">
+                    ${statusText} • ${t('common.percent', { pct })}
                   </span>
                 </div>
                 <div class="progress-track">
-                  <div class="progress-fill" style="background:${isNested ? '#f5c76b' : '#7ec8e3'};width:${pct}%"></div>
+                  <div class="progress-fill" style="background:${isTended ? '#f5c76b' : '#7ec8e3'};width:${pct}%"></div>
+                </div>
+                <div class="small-note" style="font-size:11px;">
+                  ${forecastText}
                 </div>
                 <div class="small-note" style="font-size:11px;">
                   ${imprintText}${parentsText}
@@ -1375,6 +1399,26 @@ function renderCritterInspector(state: GameState, cave: Cave, critter: Critter):
         })}</div>`
       : '';
 
+  const incubationQualityHtml = critter.incubationQuality
+    ? (() => {
+        const qualityLabel =
+          critter.incubationQuality === 'runt'
+            ? t('common.incubationQuality.runt')
+            : critter.incubationQuality === 'robust'
+              ? t('common.incubationQuality.robust')
+              : t('common.incubationQuality.normal');
+        const deltaParts = Object.entries(critter.incubationTraitDeltas ?? {})
+          .filter(([, d]) => d !== undefined && d !== 0)
+          .map(([k, d]) => `${k} ${d! > 0 ? `+${d}` : d}`);
+        const deltasSuffix = deltaParts.length > 0 ? ` (${deltaParts.join(', ')})` : '';
+        return `<div class="small-note">${t('inspector.critter.incubationQualityLine', {
+          label: `<strong>${t('inspector.critter.incubationQualityLabel')}</strong>`,
+          quality: qualityLabel,
+          deltas: deltasSuffix
+        })}</div>`;
+      })()
+    : '';
+
   return `
     <div class="inspector-header">
       <h3 class="inspector-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -1400,6 +1444,7 @@ function renderCritterInspector(state: GameState, cave: Cave, critter: Critter):
     <div class="section-card">
       <div class="section-heading">${t('inspector.critter.bioHeading')}</div>
       <div class="small-note"><strong>${t('inspector.critter.scaleCycleLabel')}</strong> ${cycleText}</div>
+      ${incubationQualityHtml}
       ${gestationHtml}
       ${apprenticeHtml}
       ${fullMantle ? `<div class="small-note" style="color:#a8f09c;">${t('inspector.critter.mantleBonus', { label: `<strong>${t('inspector.critter.mantleBonusLabel')}</strong>` })}</div>` : ''}

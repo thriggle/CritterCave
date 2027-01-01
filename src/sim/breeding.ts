@@ -4,7 +4,6 @@ import {
   FERTILIZATION_MALE_ENERGY_COST,
   FERTILIZATION_MIN_ENERGY,
   FERTILIZATION_MIN_HUNGER,
-  FLOOR_EGG_VIABLE_TICKS,
   GESTATION_DURATION_TICKS,
   LINEAGE_IMPRINT_MATCHING_PAIR_CHANCE,
   LINEAGE_IMPRINT_MIXED_EACH_CHANCE,
@@ -230,8 +229,6 @@ export function layFertilizedEggOnFloor(
   const genetics = rollOffspringGenetics(state, female, donor);
 
   const egg = createEggEntity(state, cave.id, targetChamber.id, {
-    starterProtected: false,
-    viableTicksRemaining: FLOOR_EGG_VIABLE_TICKS,
     lineageImprint: genetics.lineageImprint,
     inheritedTraits: genetics.inheritedTraits,
     inheritedSizeOffset: genetics.inheritedSizeOffset,

@@ -22,7 +22,7 @@
       "requiredFacts": ["egg_nest"],
       "requiredBuiltComponents": ["egg_nest"],
       "triggers": ["has_eggs", "low_food"],
-      "witnessTags": ["egg_laid", "egg_resorbed", "ate_cold_egg", "fertilized"],
+      "witnessTags": ["egg_laid", "egg_resorbed", "fertilized"],
       "baseWeight": 1.15,
       "traitWeights": { "imagination": 0.3, "awareness": 0.3, "selfReflection": 0.4 }
     },

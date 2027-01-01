@@ -242,4 +242,43 @@ describe('Save/Load Persistence & Schema Validation', () => {
     const badBirth = importSave(JSON.stringify(legacyRaw));
     expect(badBirth.ok).toBe(false);
   });
+
+  it('migrates legacy v4 eggs without incubation tick counters and strips removed cooldown fields', () => {
+    const started = startQuickStartDay1(createTitleGameState(9901), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const egg = Object.values(state.eggs)[0];
+    egg.progress = 55;
+    egg.evenIncubationTicks = 0;
+    egg.unevenIncubationTicks = 0;
+
+    const legacyRaw = JSON.parse(exportSave(state));
+    const rawEgg = legacyRaw.state.eggs[egg.id] as Record<string, unknown>;
+    delete rawEgg.evenIncubationTicks;
+    delete rawEgg.unevenIncubationTicks;
+    rawEgg.viableTicksRemaining = 1234;
+    rawEgg.starterProtected = true;
+
+    const migrated = importSave(JSON.stringify(legacyRaw));
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) return;
+
+    const migratedEgg = migrated.saveFile.state.eggs[egg.id];
+    expect(migratedEgg.progress).toBe(55);
+    expect(migratedEgg.evenIncubationTicks).toBe(0);
+    expect(migratedEgg.unevenIncubationTicks).toBe(0);
+    expect('viableTicksRemaining' in migratedEgg).toBe(false);
+    expect('starterProtected' in migratedEgg).toBe(false);
+
+    // Stepping forward advances from 55% instead of snapping back to 0%
+    stepSimulationMany(migrated.saveFile.state, 40);
+    expect(migrated.saveFile.state.eggs[egg.id].progress).toBeGreaterThan(55);
+    expect(migrated.saveFile.state.eggs[egg.id].unevenIncubationTicks).toBe(40);
+
+    // Negative egg incubation counters are rejected
+    rawEgg.evenIncubationTicks = -10;
+    expect(importSave(JSON.stringify(legacyRaw)).ok).toBe(false);
+  });
 });

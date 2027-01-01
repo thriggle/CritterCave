@@ -13,7 +13,9 @@ import {
 } from './components';
 import {
   INCUBATION_RULE_DEFS,
+  INCUBATION_TUNING,
   IncubationRuleDef,
+  IncubationTuning,
   syncIncubationRulesFromDefs
 } from './incubation';
 import { ITEM_CATALOG, ItemDefinition } from './items';
@@ -45,6 +47,7 @@ export interface CatalogBundle {
   surfaceForageTable: ForageChallenge[];
   missionTables: Record<RegionalMissionTableKey, ForageChallenge[]>;
   incubationRules: IncubationRuleDef[];
+  incubationTuning?: IncubationTuning;
   visuals: Record<string, EntityVisualSpec>;
 }
 
@@ -98,6 +101,7 @@ export function getCatalogBundle(): CatalogBundle {
     surfaceForageTable: cloneJson(SURFACE_FORAGE_TABLE),
     missionTables: cloneJson(MISSION_TABLES),
     incubationRules: cloneJson(INCUBATION_RULE_DEFS),
+    incubationTuning: cloneJson(INCUBATION_TUNING),
     visuals: cloneJson(VISUAL_CATALOG)
   };
 }
@@ -168,6 +172,10 @@ export function applyCatalogBundleInMemory(partial: Partial<CatalogBundle>): voi
     syncIncubationRulesFromDefs();
   }
 
+  if (partial.incubationTuning) {
+    mutateObjectPropertiesInPlace(INCUBATION_TUNING, partial.incubationTuning);
+  }
+
   if (partial.visuals) {
     mutateRecordCatalogInPlace(VISUAL_CATALOG, partial.visuals);
   }
@@ -209,6 +217,9 @@ export function resetCatalogBundleToDefaults(): CatalogBundle {
     ),
     incubationRules: cloneJson(
       rawIncubationCatalog.incubationRules as unknown as IncubationRuleDef[]
+    ),
+    incubationTuning: cloneJson(
+      (rawIncubationCatalog as unknown as { incubationTuning: IncubationTuning }).incubationTuning
     ),
     visuals: cloneJson(rawVisualsCatalog.visuals as unknown as Record<string, EntityVisualSpec>)
   };

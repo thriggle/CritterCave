@@ -514,6 +514,8 @@ export interface CritterEquipment {
   offHand: ItemId | null;
 }
 
+export type IncubationQuality = 'runt' | 'normal' | 'robust';
+
 export interface EggExposure {
   heatTicks: number;
   lightTicks: number;
@@ -552,6 +554,9 @@ export interface Critter {
   parentNames: [string, string] | null;
   imprintedArchetype?: EggLineageImprint['archetype'] | null;
   geneticSizeOffset?: number;
+  incubationQuality?: IncubationQuality;
+  incubationSizeOffset?: number;
+  incubationTraitDeltas?: Partial<Record<TraitKey, number>>;
   isFoundingShaman: boolean;
   apprenticeshipProgress: number; // 0-100
   notions: CritterNotion[];
@@ -601,8 +606,8 @@ export interface Egg {
   nestedSlotIndex: number | null; // null = loose on chamber floor; 0..2 = nestled in an egg_nest slot
   targetNestChamberId?: string | null;
   targetNestSlotIndex?: number | null;
-  viableTicksRemaining: number; // Cools into cold_egg ration when hitting 0 on bare floor
-  starterProtected: boolean; // Protects Day 1 starter clutch until cave's first egg_nest is built
+  evenIncubationTicks: number; // Ticks spent actively tended in an Egg Nest (1.0x speed)
+  unevenIncubationTicks: number; // Ticks spent untended on floor or in an untended nest (0.25x speed)
   guaranteedSex?: CritterSex | null; // Day 1 soft-lock protection on mandatory starter egg
   lineageImprint: EggLineageImprint | null;
   inheritedTraits: Record<TraitKey, number> | null;
