@@ -22,6 +22,7 @@ import {
   isMissionTypeUnlocked,
   MISSION_TYPE_META
 } from '../sim/missions';
+import { canRestoreCancelledIdea } from '../sim/progression';
 import {
   getEffectiveDomainSkill,
   getEquippedItemIds,
@@ -252,10 +253,9 @@ function compareCrittersForRoster(
 
 function formatIncubationRuleHints(rule: IncubationRuleDef, unlockedFacts: string[]): string[] {
   const hints: string[] = [];
-  if (rule.requiredFact) {
-    const unlocked = unlockedFacts.includes(rule.requiredFact);
+  if (rule.requiredFact && unlockedFacts.includes(rule.requiredFact)) {
     const factName = FACT_CATALOG[rule.requiredFact]?.name ?? rule.requiredFact;
-    hints.push(`${unlocked ? '✓' : '🔒'} ${factName}`);
+    hints.push(`✓ ${factName}`);
   }
   if (rule.minHeatTicks !== undefined) {
     hints.push(t('panels.rule.heatMin', { val: rule.minHeatTicks }));
@@ -557,7 +557,7 @@ export function renderSystemModalHtml(
       activeIdeaEntries.length === 0
         ? `<div class="section-card"><div class="small-note">${t('panels.mind.noIdeas')}</div></div>`
         : activeIdeaEntries
-            .map(([ideaId, idea]) => {
+            .map(([ideaId, idea], idx) => {
               const def = NOTION_CATALOG[idea.defId];
               const targetFact =
                 def && !def.isFlawed && def.unlocksFactId
@@ -565,20 +565,65 @@ export function renderSystemModalHtml(
                   : undefined;
               const req = Math.max(1, idea.requiredProgress || def?.ponderTicks || 100);
               const pct = Math.min(100, Math.floor((idea.progress / req) * 100));
+              const hasProgress = idea.progress > 0;
+              const canRestore = canRestoreCancelledIdea(state, idea.assignedShamanId);
+              const canCancel = !hasProgress && canRestore;
+              const cancelTitle = hasProgress
+                ? t('panels.mind.ideaCancelStartedTitle')
+                : !canRestore
+                  ? t('panels.mind.ideaCancelNoSlotTitle')
+                  : t('panels.mind.ideaCancelTitle');
+              const isFirst = idx === 0;
+              const isLast = idx === activeIdeaEntries.length - 1;
               const unlockLabel = targetFact
                 ? t('panels.mind.unlocksShort', { fact: `<strong>${targetFact.name}</strong>` })
                 : t('panels.mind.testingHunch', { domain: def?.primaryDomain ?? 'arcane' });
+              const reorderBtns =
+                activeIdeaEntries.length > 1
+                  ? `
+                    <button
+                      data-action="move-idea-up"
+                      data-idea-id="${ideaId}"
+                      title="${t('panels.mind.ideaMoveUpTitle')}"
+                      style="padding:3px 7px;font-size:11px;"
+                      ${isFirst ? 'disabled' : ''}
+                    >${t('panels.mind.ideaMoveUp')}</button>
+                    <button
+                      data-action="move-idea-down"
+                      data-idea-id="${ideaId}"
+                      title="${t('panels.mind.ideaMoveDownTitle')}"
+                      style="padding:3px 7px;font-size:11px;"
+                      ${isLast ? 'disabled' : ''}
+                    >${t('panels.mind.ideaMoveDown')}</button>
+                  `
+                  : '';
               return `
-                <div class="section-card">
+                <div class="section-card"${isFirst ? ' style="border-color:rgba(240,190,99,0.5);"' : ''}>
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                     <span style="font-weight:700;color:#ffe29a;">${def?.name ?? idea.defId}</span>
-                    <span class="badge ${staffedShaman ? 'badge-pos' : 'badge-neg'}">${t('common.percent', { pct })}</span>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                      <span class="badge">${t('panels.mind.ideaQueuePos', { pos: idx + 1 })}</span>
+                      <span class="badge ${staffedShaman && isFirst ? 'badge-pos' : 'badge-neg'}">${t('common.percent', { pct })}</span>
+                    </div>
                   </div>
                   <div class="progress-track">
                     <div class="progress-fill" style="width:${pct}%"></div>
                   </div>
                   <div class="small-note">
                     ${t('panels.mind.ideaProgress', { cur: Math.floor(idea.progress), req, unlock: unlockLabel, id: ideaId })}
+                  </div>
+                  <div class="control-row" style="margin-top:2px;gap:6px;">
+                    ${reorderBtns}
+                    <button
+                      data-action="cancel-active-idea"
+                      data-idea-id="${ideaId}"
+                      class="btn-danger"
+                      title="${cancelTitle}"
+                      style="padding:3px 8px;font-size:11px;"
+                      ${canCancel ? '' : 'disabled'}
+                    >
+                      ${t('common.cancel')}
+                    </button>
                   </div>
                 </div>
               `;
@@ -654,24 +699,28 @@ export function renderSystemModalHtml(
       })
       .join('');
 
-    const hatcheryLoreHtml = INCUBATION_RULE_DEFS.map((rule) => {
-      const spec = getVisualSpec(rule.archetype);
-      const swatchColor = spec?.primaryColor ?? '#e0c68c';
-      const hints = formatIncubationRuleHints(rule, state.progression.facts);
-      return `
-        <div class="section-card">
-          <div style="display:flex;align-items:center;gap:7px;">
-            <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${swatchColor};border:1px solid rgba(255,255,255,0.4);"></span>
-            <span style="font-weight:700;color:#ffe7b3;">${rule.name}</span>
-            <span class="muted" style="font-size:11px;">(${rule.archetype})</span>
+    const hatcheryLoreHtml = INCUBATION_RULE_DEFS.filter(
+      (rule) => !rule.requiredFact || state.progression.facts.includes(rule.requiredFact)
+    )
+      .map((rule) => {
+        const spec = getVisualSpec(rule.archetype);
+        const swatchColor = spec?.primaryColor ?? '#e0c68c';
+        const hints = formatIncubationRuleHints(rule, state.progression.facts);
+        return `
+          <div class="section-card">
+            <div style="display:flex;align-items:center;gap:7px;">
+              <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${swatchColor};border:1px solid rgba(255,255,255,0.4);"></span>
+              <span style="font-weight:700;color:#ffe7b3;">${rule.name}</span>
+              <span class="muted" style="font-size:11px;">(${rule.archetype})</span>
+            </div>
+            <div class="small-note">${rule.description}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              ${hints.map((h) => `<span class="badge" style="font-size:10.5px;">${h}</span>`).join('')}
+            </div>
           </div>
-          <div class="small-note">${rule.description}</div>
-          <div style="display:flex;flex-wrap:wrap;gap:4px;">
-            ${hints.map((h) => `<span class="badge" style="font-size:10.5px;">${h}</span>`).join('')}
-          </div>
-        </div>
-      `;
-    }).join('');
+        `;
+      })
+      .join('');
 
     const siftedIds = state.progression.siftedNotionIds ?? [];
     const siftedHtml =
@@ -753,69 +802,120 @@ export function renderSystemModalHtml(
       return `<button data-action="toggle-forage-category" data-forage-cat="${cat}" class="${on ? 'btn-active' : ''}" style="padding:3px 7px;font-size:11px;">${on ? '✓ ' : ''}${cat}</button>`;
     }).join('');
 
-    const selType: MissionType = missionBoardSelection?.type ?? 'gather';
-    const selMeta = MISSION_TYPE_META[selType];
-    const selUnlock = isMissionTypeUnlocked(state, selType);
-
-    const missionTabsHtml = ALL_MISSION_TYPES.map((mt) => {
-      const mMeta = MISSION_TYPE_META[mt];
-      const u = isMissionTypeUnlocked(state, mt);
-      return `<button
-        data-action="select-mission-type"
-        data-mission-type="${mt}"
-        class="${selType === mt ? 'btn-active' : ''}"
-        style="padding:4px 8px;font-size:11.5px;${u.unlocked ? '' : 'opacity:0.55;'}"
-        title="${u.unlocked ? mMeta.description : t('panels.missions.tabLockedTitle', { facts: u.missingFacts.join(', ') })}"
-      >${u.unlocked ? mMeta.icon : '🔒'} ${mMeta.label}</button>`;
-    }).join('');
-
-    const validNodes = Object.values(state.world.nodes).filter(
-      (n) =>
-        selMeta.allowedNodeTypes.includes(n.type as typeof selMeta.allowedNodeTypes[number]) &&
-        (!selMeta.requiresDiscoveredTarget || n.discovered)
+    const unlockedMissionTypes = ALL_MISSION_TYPES.filter(
+      (mt) => isMissionTypeUnlocked(state, mt).unlocked
     );
-    const activeTargetId =
-      validNodes.find((n) => n.id === missionBoardSelection?.targetNodeId)?.id ??
-      validNodes[0]?.id ??
-      selMeta.defaultTargetNodeId;
 
-    const targetBtnsHtml = validNodes.length > 0
-      ? validNodes
-          .map(
-            (n) => `<button
-              data-action="select-mission-target"
-              data-node-id="${n.id}"
-              class="${n.id === activeTargetId ? 'btn-active' : ''}"
-              style="padding:3px 8px;font-size:11px;"
-            >${t('panels.missions.nodeOption', {
-              label: n.discovered ? n.name : t('panels.missions.nodeUncharted', { name: n.name }),
-              hostility: n.hostility
-            })}</button>`
-          )
-          .join('')
-      : `<span class="small-note" style="color:#ffb884;">${t('panels.missions.noTargets', { label: selMeta.label.toLowerCase() })}</span>`;
+    const missionCardHtml =
+      unlockedMissionTypes.length === 0
+        ? ''
+        : (() => {
+            const requestedType: MissionType = missionBoardSelection?.type ?? 'gather';
+            const selType: MissionType = unlockedMissionTypes.includes(requestedType)
+              ? requestedType
+              : unlockedMissionTypes[0];
+            const selMeta = MISSION_TYPE_META[selType];
 
-    const availAdults = Object.values(state.critters).filter(
-      (c) =>
-        c.caveId === state.activeCaveId &&
-        c.needs.health > 20 &&
-        c.role !== 'hatchling' &&
-        c.assignment.mode !== 'mission'
-    );
-    const selectedIds = (missionBoardSelection?.squadIds ?? []).filter((id) =>
-      availAdults.some((c) => c.id === id)
-    );
-    const squadChipsHtml = availAdults
-      .map((c) => {
-        const picked = selectedIds.includes(c.id);
-        return `<button
-          data-action="toggle-mission-squad"
-          data-critter-id="${c.id}"
-          class="${picked ? 'btn-active' : ''}"
-          style="padding:3px 8px;font-size:11px;"
-        >${picked ? '✓ ' : ''}${escapeHtml(c.name)} (${c.role === 'shaman' ? t('common.shaman') : t('panels.missions.squadHp', { hp: Math.floor(c.needs.health) })})</button>`;
-      })
-      .join('');
+            const missionTabsHtml = unlockedMissionTypes
+              .map((mt) => {
+                const mMeta = MISSION_TYPE_META[mt];
+                return `<button
+                  data-action="select-mission-type"
+                  data-mission-type="${mt}"
+                  class="${selType === mt ? 'btn-active' : ''}"
+                  style="padding:4px 8px;font-size:11.5px;"
+                  title="${mMeta.description}"
+                >${mMeta.icon} ${mMeta.label}</button>`;
+              })
+              .join('');
+
+            const validNodes = Object.values(state.world.nodes).filter(
+              (n) =>
+                selMeta.allowedNodeTypes.includes(n.type as typeof selMeta.allowedNodeTypes[number]) &&
+                (!selMeta.requiresDiscoveredTarget || n.discovered)
+            );
+            const activeTargetId =
+              validNodes.find((n) => n.id === missionBoardSelection?.targetNodeId)?.id ??
+              validNodes[0]?.id ??
+              selMeta.defaultTargetNodeId;
+
+            const targetBtnsHtml =
+              validNodes.length > 0
+                ? validNodes
+                    .map(
+                      (n) => `<button
+                        data-action="select-mission-target"
+                        data-node-id="${n.id}"
+                        class="${n.id === activeTargetId ? 'btn-active' : ''}"
+                        style="padding:3px 8px;font-size:11px;"
+                      >${t('panels.missions.nodeOption', {
+                        label: n.discovered ? n.name : t('panels.missions.nodeUncharted', { name: n.name }),
+                        hostility: n.hostility
+                      })}</button>`
+                    )
+                    .join('')
+                : `<span class="small-note" style="color:#ffb884;">${t('panels.missions.noTargets', { label: selMeta.label.toLowerCase() })}</span>`;
+
+            const availAdults = Object.values(state.critters).filter(
+              (c) =>
+                c.caveId === state.activeCaveId &&
+                c.needs.health > 20 &&
+                c.role !== 'hatchling' &&
+                c.assignment.mode !== 'mission'
+            );
+            const selectedIds = (missionBoardSelection?.squadIds ?? []).filter((id) =>
+              availAdults.some((c) => c.id === id)
+            );
+            const squadChipsHtml = availAdults
+              .map((c) => {
+                const picked = selectedIds.includes(c.id);
+                return `<button
+                  data-action="toggle-mission-squad"
+                  data-critter-id="${c.id}"
+                  class="${picked ? 'btn-active' : ''}"
+                  style="padding:3px 8px;font-size:11px;"
+                >${picked ? '✓ ' : ''}${escapeHtml(c.name)} (${c.role === 'shaman' ? t('common.shaman') : t('panels.missions.squadHp', { hp: Math.floor(c.needs.health) })})</button>`;
+              })
+              .join('');
+
+            const gatherFilterSection =
+              selType === 'gather'
+                ? `<div class="section-heading" style="margin-top:4px;">${t('panels.missions.forageFilterHeading')}</div>
+                   <div style="display:flex;flex-wrap:wrap;gap:4px;">${filterChips}</div>`
+                : '';
+
+            return `
+              <div class="section-card" style="margin-bottom:12px;">
+                <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">${missionTabsHtml}</div>
+                <div style="font-weight:700;color:#ffe29a;">${t('panels.missions.expeditionTitle', {
+                  icon: selMeta.icon,
+                  label: selMeta.label,
+                  max: selMeta.maxSquadSize,
+                  s: selMeta.maxSquadSize === 1 ? '' : 's'
+                })}</div>
+                <div class="small-note">${selMeta.description}</div>
+                <div class="section-heading" style="margin-top:4px;">${t('panels.missions.targetHeading')}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:4px;">${targetBtnsHtml}</div>
+                <div class="section-heading" style="margin-top:4px;">${t('panels.missions.squadHeading', { count: selectedIds.length, max: selMeta.maxSquadSize })}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:4px;">${squadChipsHtml || `<span class="small-note">${t('panels.missions.noSquad')}</span>`}</div>
+                ${gatherFilterSection}
+                <div class="control-row" style="margin-top:6px;">
+                  <button
+                    data-action="dispatch-regional-mission"
+                    data-mission-type="${selType}"
+                    data-target-node-id="${activeTargetId}"
+                    class="btn-primary"
+                    ${validNodes.length === 0 || availAdults.length === 0 ? 'disabled' : ''}
+                  >
+                    ${t('panels.missions.dispatchBtn', { icon: selMeta.icon, label: selMeta.label })}
+                  </button>
+                  <button data-action="toggle-shaman-autopilot" class="${cave?.shamanForageAutoPilot ? 'btn-active' : ''}">
+                    ${cave?.shamanForageAutoPilot ? t('panels.missions.autopilotOn') : t('panels.missions.interactiveOn')}
+                  </button>
+                </div>
+              </div>
+            `;
+          })();
 
     const activeList = Object.values(state.missions)
       .filter((m) => !m.resolved)
@@ -843,12 +943,6 @@ export function renderSystemModalHtml(
       })
       .join('');
 
-    const gatherFilterSection =
-      selType === 'gather'
-        ? `<div class="section-heading" style="margin-top:4px;">${t('panels.missions.forageFilterHeading')}</div>
-           <div style="display:flex;flex-wrap:wrap;gap:4px;">${filterChips}</div>`
-        : '';
-
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h3 style="margin:0;color:var(--accent-gold);">${t('panels.missions.title')}</h3>
@@ -869,44 +963,7 @@ export function renderSystemModalHtml(
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:4px;">${threshBtns}</div>
       </div>
-      <div class="section-card" style="margin-bottom:12px;">
-        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">${missionTabsHtml}</div>
-        <div style="font-weight:700;color:#ffe29a;">${t('panels.missions.expeditionTitle', {
-          icon: selMeta.icon,
-          label: selMeta.label,
-          max: selMeta.maxSquadSize,
-          s: selMeta.maxSquadSize === 1 ? '' : 's'
-        })}</div>
-        <div class="small-note">${selMeta.description}</div>
-        ${
-          !selUnlock.unlocked
-            ? `<div class="small-note" style="color:#ffb884;">${t('panels.missions.lockedReq', {
-                facts: `<strong>${selUnlock.missingFacts
-                  .map((fid) => FACT_CATALOG[fid]?.name ?? fid)
-                  .join(' + ')}</strong>`
-              })}</div>`
-            : ''
-        }
-        <div class="section-heading" style="margin-top:4px;">${t('panels.missions.targetHeading')}</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;">${targetBtnsHtml}</div>
-        <div class="section-heading" style="margin-top:4px;">${t('panels.missions.squadHeading', { count: selectedIds.length, max: selMeta.maxSquadSize })}</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px;">${squadChipsHtml || `<span class="small-note">${t('panels.missions.noSquad')}</span>`}</div>
-        ${gatherFilterSection}
-        <div class="control-row" style="margin-top:6px;">
-          <button
-            data-action="dispatch-regional-mission"
-            data-mission-type="${selType}"
-            data-target-node-id="${activeTargetId}"
-            class="btn-primary"
-            ${!selUnlock.unlocked || validNodes.length === 0 || availAdults.length === 0 ? 'disabled' : ''}
-          >
-            ${t('panels.missions.dispatchBtn', { icon: selMeta.icon, label: selMeta.label })}
-          </button>
-          <button data-action="toggle-shaman-autopilot" class="${cave?.shamanForageAutoPilot ? 'btn-active' : ''}">
-            ${cave?.shamanForageAutoPilot ? t('panels.missions.autopilotOn') : t('panels.missions.interactiveOn')}
-          </button>
-        </div>
-      </div>
+      ${missionCardHtml}
       <div class="section-heading" style="margin-bottom:6px;">${t('panels.missions.activeHeading')}</div>
       <div style="display:flex;flex-direction:column;gap:8px;">
         ${activeList || `<div class="small-note">${t('panels.missions.noActive')}</div>`}

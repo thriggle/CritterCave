@@ -1170,14 +1170,13 @@ function renderChamberInspector(
         </button>
       </div>
       ${
-        chamber.size === 'small' && !chamber.expandingToLarge
+        chamber.size === 'small' && !chamber.expandingToLarge && canLarge
           ? `<button
               data-action="expand-large"
               data-chamber-id="${chamber.id}"
-              ${!canLarge ? 'disabled' : ''}
-              title="${canLarge ? t('inspector.chamber.expandTitleOn') : t('inspector.chamber.expandTitleOff')}"
+              title="${t('inspector.chamber.expandTitleOn')}"
              >
-              ${canLarge ? t('inspector.chamber.expandBtnOn') : t('inspector.chamber.expandBtnOff')}
+              ${t('inspector.chamber.expandBtnOn')}
              </button>`
           : ''
       }
@@ -1670,15 +1669,20 @@ function renderConnectionInspector(state: GameState, connId: string): string {
   const isSurfaceConn = conn.fromId === 'SURFACE' || conn.toId === 'SURFACE';
   const trapCount = countTunnelTraps(conn.enhancements);
 
-  const enhancementIds = Object.keys(ENHANCEMENT_CATALOG) as EnhancementType[];
+  const enhancementIds = (Object.keys(ENHANCEMENT_CATALOG) as EnhancementType[]).filter(
+    (enhId) => {
+      const def = ENHANCEMENT_CATALOG[enhId];
+      const surfaceOk = enhId !== 'disguised_entrance' || isSurfaceConn;
+      const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
+      return surfaceOk && (unlocked || conn.enhancements.includes(enhId));
+    }
+  );
   const enhancementOptionsHtml = enhancementIds
-    .filter((enhId) => enhId !== 'disguised_entrance' || isSurfaceConn)
     .map((enhId) => {
       const def = ENHANCEMENT_CATALOG[enhId];
       const installed = conn.enhancements.includes(enhId);
       const isTrap = enhId !== 'ladder' && enhId !== 'disguised_entrance';
       const trapCapHit = isTrap && !installed && trapCount >= MAX_TRAPS_PER_TUNNEL;
-      const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
       const ingredientStates = Object.entries(def.cost)
         .filter(([, req]) => req > 0)
         .map(([matId, req]) => ({
@@ -1688,7 +1692,6 @@ function renderConnectionInspector(state: GameState, connId: string): string {
         }));
       const canAfford = ingredientStates.every((entry) => !entry.short);
       const costHtml = formatCostIngredientsHtml(ingredientStates);
-      const reqFactName = FACT_CATALOG[def.requiredFact]?.name ?? def.requiredFact;
 
       return `
         <div class="build-option">
@@ -1701,9 +1704,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
                   ? t('inspector.connection.installed')
                   : trapCapHit
                     ? t('inspector.connection.trapLimit', { count: trapCount, max: MAX_TRAPS_PER_TUNNEL })
-                    : unlocked
-                      ? t('common.costFormat', { cost: costHtml || t('common.free') })
-                      : t('common.requiresFact', { fact: reqFactName })
+                    : t('common.costFormat', { cost: costHtml || t('common.free') })
               }
             </span>
           </div>
@@ -1711,7 +1712,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
             data-action="install-connection-enhancement"
             data-connection-id="${conn.id}"
             data-enhancement="${enhId}"
-            ${installed || trapCapHit || !unlocked || !canAfford ? 'disabled' : ''}
+            ${installed || trapCapHit || !canAfford ? 'disabled' : ''}
           >
             ${installed ? t('common.built') : t('common.install')}
           </button>

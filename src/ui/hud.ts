@@ -171,7 +171,7 @@ export function renderTopLeftHudHtml(
   let ponderingBadgeHtml = '';
 
   if (activeIdeas.length > 0) {
-    const leadIdea = [...activeIdeas].sort((a, b) => b.progress - a.progress)[0];
+    const leadIdea = activeIdeas[0];
     const ideaDef = NOTION_CATALOG[leadIdea.defId];
     const req = Math.max(1, leadIdea.requiredProgress || ideaDef?.ponderTicks || 100);
     const ideaPct = Math.min(100, Math.floor((leadIdea.progress / req) * 100));

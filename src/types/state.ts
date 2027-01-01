@@ -682,6 +682,7 @@ export interface ProgressionState {
       progress: number;
       requiredProgress: number;
       assignedShamanId: string | null;
+      originalNotion?: CritterNotion;
     }
   >;
   facts: string[];

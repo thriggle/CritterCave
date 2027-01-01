@@ -13,7 +13,12 @@ import { t } from '../src/data/strings';
 import { stepSimulationMany } from '../src/sim/engine';
 import { moveCritterToward } from '../src/sim/needs';
 import { getChamberSmokeWorkMultiplier, stepCaveEnvironment } from '../src/sim/environment';
-import { createEggEntity, createTitleGameState, sparkNotionIfMissing } from '../src/sim/factory';
+import {
+  createCritterEntity,
+  createEggEntity,
+  createTitleGameState,
+  sparkNotionIfMissing
+} from '../src/sim/factory';
 import {
   moveEggToChamber,
   stepEggIncubation,
@@ -65,7 +70,10 @@ import {
   computeFlawedImaginationChance,
   dismissShamanNotion,
   isNotionAvailableToSpark,
+  advanceWorkshopWork,
+  cancelActiveIdea,
   promoteNotionToIdea,
+  reorderActiveIdea,
   sparkNotionForCritter,
   startTabletDecoding,
   stepCritterReflection,
@@ -2280,5 +2288,101 @@ describe('Ration Fetching & Tunnel Movement', () => {
     stepJobBoardAssignments(state);
     expect(worker.assignment.targetId).toBe(nestChamber.id);
     expect(worker.assignment.slotIndex).toBe(0);
+  });
+
+  it('cancels unstarted ideas back to a Shaman, blocks canceling once progress exists, and reorders while retaining progress', () => {
+    const start = startQuickStartDay1(createTitleGameState(8877), []);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+    const wsSlot = ws.slots[0];
+
+    shaman.notions = [];
+    shaman.maxNotions = 3;
+    expect(sparkNotionForCritter(state, shaman, 'grub_farm', 'reflection')).toBe(true);
+    expect(sparkNotionForCritter(state, shaman, 'egg_nest', 'observation')).toBe(true);
+
+    const p1 = promoteNotionToIdea(state, shaman.id, 'grub_farm');
+    const p2 = promoteNotionToIdea(state, shaman.id, 'egg_nest');
+    expect(p1.ok && p2.ok).toBe(true);
+    if (!p1.ok || !p2.ok) return;
+
+    // Boundary reorders are safe no-ops; swapping updates Object.keys order
+    expect(reorderActiveIdea(state, p1.ideaId, 'up').ok).toBe(true);
+    expect(Object.keys(state.progression.activeIdeas)).toEqual([p1.ideaId, p2.ideaId]);
+    expect(reorderActiveIdea(state, p2.ideaId, 'up').ok).toBe(true);
+    expect(Object.keys(state.progression.activeIdeas)).toEqual([p2.ideaId, p1.ideaId]);
+
+    // Advance top idea (egg_nest) slightly -> cannot cancel once it has any progress
+    expect(advanceWorkshopWork(state, shaman, wsSlot, 1)).toBe(true);
+    const eggProgress = state.progression.activeIdeas[p2.ideaId].progress;
+    expect(eggProgress).toBeGreaterThan(0);
+    expect(cancelActiveIdea(state, p2.ideaId).ok).toBe(false);
+    expect(state.progression.activeIdeas[p2.ideaId]).toBeDefined();
+
+    // Shift egg_nest below grub_farm -> retains accumulated progress, and workshop switches to grub_farm
+    expect(reorderActiveIdea(state, p2.ideaId, 'down').ok).toBe(true);
+    expect(Object.keys(state.progression.activeIdeas)).toEqual([p1.ideaId, p2.ideaId]);
+    expect(state.progression.activeIdeas[p2.ideaId].progress).toBe(eggProgress);
+
+    // Even if promoted by a different shaman, the workshop follows the new queue leader
+    state.progression.activeIdeas[p1.ideaId].assignedShamanId = 'other_shaman';
+    expect(advanceWorkshopWork(state, shaman, wsSlot, 1)).toBe(true);
+    expect(state.progression.activeIdeas[p1.ideaId].progress).toBeGreaterThan(0);
+    expect(state.progression.activeIdeas[p2.ideaId].progress).toBe(eggProgress);
+
+    // Unstarted idea can be cancelled back with original metadata; full slots block cancel unless another shaman has room
+    expect(sparkNotionForCritter(state, shaman, 'fire_pit', 'imagination')).toBe(true);
+    const p3 = promoteNotionToIdea(state, shaman.id, 'fire_pit');
+    expect(p3.ok).toBe(true);
+    if (!p3.ok) return;
+
+    // Fill shaman's contemplation slots -> cancel blocked
+    shaman.notions = [
+      { id: 'n_fill_1', defId: 'ladders', discoveredTick: 0 },
+      { id: 'n_fill_2', defId: 'pit_traps', discoveredTick: 0 },
+      { id: 'n_fill_3', defId: 'clayworks', discoveredTick: 0 }
+    ];
+    expect(cancelActiveIdea(state, p3.ideaId).ok).toBe(false);
+
+    // Second living shaman with an open slot receives the cancelled notion as fallback
+    const secondShaman = createCritterEntity(state, {
+      caveId: cave.id,
+      chamberId: ws.id,
+      name: 'BackupShaman',
+      role: 'shaman'
+    });
+    secondShaman.notions = [];
+    secondShaman.maxNotions = 3;
+    state.critters[secondShaman.id] = secondShaman;
+
+    const cancelledFallback = cancelActiveIdea(state, p3.ideaId);
+    expect(cancelledFallback).toEqual({
+      ok: true,
+      defId: 'fire_pit',
+      restoredToShamanId: secondShaman.id
+    });
+    expect(state.progression.activeIdeas[p3.ideaId]).toBeUndefined();
+    expect(secondShaman.notions.some((n) => n.defId === 'fire_pit')).toBe(true);
+
+    // Restore original metadata check directly on primary shaman when slots are open
+    shaman.notions = [];
+    delete state.critters[secondShaman.id];
+    expect(sparkNotionForCritter(state, shaman, 'treasure_horde', 'reflection')).toBe(true);
+    const origTreasure = { ...shaman.notions[0] };
+    const p4 = promoteNotionToIdea(state, shaman.id, origTreasure.id);
+    expect(p4.ok).toBe(true);
+    if (!p4.ok) return;
+    const cancelPrimary = cancelActiveIdea(state, p4.ideaId);
+    expect(cancelPrimary).toEqual({
+      ok: true,
+      defId: 'treasure_horde',
+      restoredToShamanId: shaman.id
+    });
+    expect(shaman.notions).toEqual([origTreasure]);
   });
 });

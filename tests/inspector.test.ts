@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../src/data/components';
 import { getItemDef } from '../src/data/items';
-import { FACT_CATALOG } from '../src/data/progression';
 import { t } from '../src/data/strings';
 import { createEggEntity, createTitleGameState } from '../src/sim/factory';
 import { startQuickStartDay1 } from '../src/sim/intro';
@@ -191,9 +190,7 @@ describe('Inspector Component Build Cost Highlighting', () => {
     expect(html).not.toContain(getItemDef('totem_headdress')!.name);
     expect(html).not.toContain('data-item-id="bone_staff"');
     expect(html).not.toContain('data-item-id="grub_farming_stick"');
-    expect(html).not.toContain(
-      t('common.requiresFact', { fact: FACT_CATALOG.shaman_regalia.name })
-    );
+    expect(html).not.toContain('🔒 Requires');
 
     // Queued same recipe checks targetQueueCount = 2 -> needs 2 wood, 4 stone total
     slot.craftingItemId = 'stone_pick';
@@ -305,18 +302,57 @@ describe('Inspector Component Build Cost Highlighting', () => {
     );
     expect(disguiseHtml).toContain('disabled');
 
-    // Locked enhancement shows lock text without cost-missing
+    // Locked enhancements are hidden from tunnel enhancement options
     state.progression.facts = state.progression.facts.filter((f) => f !== 'pit_traps');
     const lockedHtml = renderInspectorHtml(
       state,
       { mode: 'none', originChamberId: null, digSize: 'small' },
       null
     );
-    const lockedPitHtml = getEnhancementOptionHtml(lockedHtml, 'pit_trap');
-    expect(lockedPitHtml).toContain(
-      t('common.requiresFact', { fact: FACT_CATALOG.pit_traps.name })
+    expect(lockedHtml).not.toContain('data-enhancement="pit_trap"');
+    expect(lockedHtml).not.toContain(ENHANCEMENT_CATALOG.pit_trap.name);
+    expect(lockedHtml).not.toContain('🔒');
+    // Already-installed enhancements stay visible even without the fact
+    state.progression.facts = state.progression.facts.filter((f) => f !== 'ladders');
+    const installedNoFactHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
     );
-    expect(lockedPitHtml).not.toContain('cost-missing');
+    const installedLadderHtml = getEnhancementOptionHtml(installedNoFactHtml, 'ladder');
+    expect(installedLadderHtml).toContain(t('inspector.connection.installed'));
+  });
+
+  it('hides the Expand to Large button until large_chambers is unlocked', () => {
+    const start = startQuickStartDay1(createTitleGameState(567), []);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const starterChamber = Object.values(cave.chambers)[0];
+    starterChamber.size = 'small';
+    starterChamber.expandingToLarge = false;
+    state.selectedEntity = { type: 'chamber', id: starterChamber.id };
+    state.progression.facts = state.progression.facts.filter((f) => f !== 'large_chambers');
+
+    const lockedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(lockedHtml).not.toContain('data-action="expand-large"');
+    expect(lockedHtml).not.toContain('Large Cavern (Undiscovered)');
+    expect(lockedHtml).not.toContain('🔒');
+
+    state.progression.facts.push('large_chambers');
+    const unlockedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(unlockedHtml).toContain('data-action="expand-large"');
+    expect(unlockedHtml).toContain(t('inspector.chamber.expandBtnOn'));
   });
 });
 

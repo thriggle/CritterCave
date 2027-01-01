@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { TICKS_PER_DAY } from '../src/data/constants';
+import { INCUBATION_RULE_DEFS } from '../src/data/incubation';
 import { getItemDef } from '../src/data/items';
+import { FACT_CATALOG } from '../src/data/progression';
 import { t } from '../src/data/strings';
 import { toggleAllCrittersBreeding, toggleCritterBreeding } from '../src/sim/breeding';
 import { createCritterEntity, createTitleGameState } from '../src/sim/factory';
 import { stepHatchlingMaturation } from '../src/sim/incubation';
 import { startQuickStartDay1 } from '../src/sim/intro';
+import { MISSION_TYPE_META } from '../src/sim/missions';
 import { renderInspectorHtml } from '../src/ui/inspector';
 import {
   DEFAULT_ROSTER_COLUMN_PREFS,
@@ -623,5 +626,147 @@ describe('Colony Job Priorities Panel', () => {
     expect(expandedHtml).toContain('data-action="reset-all-job-priorities"');
     expect(expandedHtml).toContain('inputmode="numeric"');
     expect(expandedHtml).toContain(`#1 🥚 ${t('job.priority.tend_egg_nest.label')} (120)`);
+  });
+});
+
+describe('Locked Mission Tabs & Incubation Rule Hints', () => {
+  it('hides locked mission tabs, falls back from a stale locked selection, and hides the expedition card when none are unlocked', () => {
+    const started = startQuickStartDay1(createTitleGameState(4455), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    // Day 1 has foraging unlocked, fishing & extortion locked
+    const html = renderSystemModalHtml(state, 'missions', null, null, {
+      type: 'extort',
+      targetNodeId: 'world_nearby_woods',
+      squadIds: []
+    });
+    expect(html).toContain('data-mission-type="gather"');
+    expect(html).not.toContain('data-mission-type="fish"');
+    expect(html).not.toContain('data-mission-type="extort"');
+    expect(html).not.toContain('🔒');
+    // Stale locked selection falls back cleanly to an unlocked mission type
+    expect(html).toContain(`data-action="dispatch-regional-mission"`);
+    expect(html).toContain(MISSION_TYPE_META.gather.label);
+
+    // Unlocking fishing reveals its tab
+    state.progression.facts.push('fishing');
+    const fishHtml = renderSystemModalHtml(state, 'missions', null, null, {
+      type: 'fish',
+      targetNodeId: 'world_creek',
+      squadIds: []
+    });
+    expect(fishHtml).toContain('data-mission-type="fish"');
+    expect(fishHtml).not.toContain('data-mission-type="extort"');
+    expect(fishHtml).not.toContain('🔒');
+
+    // No unlocked mission types hides the expedition launch card cleanly
+    state.progression.facts = [];
+    const noneHtml = renderSystemModalHtml(state, 'missions', null, null);
+    expect(noneHtml).not.toContain('data-action="select-mission-type"');
+    expect(noneHtml).not.toContain('data-action="dispatch-regional-mission"');
+    expect(noneHtml).not.toContain('🔒');
+  });
+
+  it('hides locked incubation rules in Hatchery Lore until their required Fact is unlocked', () => {
+    const started = startQuickStartDay1(createTitleGameState(5566), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const dragonRule = INCUBATION_RULE_DEFS.find((r) => r.requiredFact === 'draconic_incubation');
+    expect(dragonRule).toBeDefined();
+    if (!dragonRule) return;
+
+    const lockedHtml = renderSystemModalHtml(state, 'mind', null, null);
+    expect(lockedHtml).not.toContain(dragonRule.name);
+    expect(lockedHtml).not.toContain('🔒');
+
+    state.progression.facts.push('draconic_incubation');
+    const unlockedHtml = renderSystemModalHtml(state, 'mind', null, null);
+    expect(unlockedHtml).toContain(dragonRule.name);
+    expect(unlockedHtml).toContain(`✓ ${FACT_CATALOG.draconic_incubation.name}`);
+    expect(unlockedHtml).not.toContain('🔒');
+  });
+});
+
+describe('Active Ideas Queue Controls', () => {
+  function getIdeaCardHtml(html: string, ideaId: string): string {
+    const marker = `data-idea-id="${ideaId}"`;
+    const idx = html.indexOf(marker);
+    expect(idx).toBeGreaterThan(-1);
+    const start = html.lastIndexOf('<div class="section-card"', idx);
+    const end = html.indexOf('</div>\n                </div>', idx);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return html.slice(start, end);
+  }
+
+  it('renders reorder buttons for multi-item queues and disables cancel once progress > 0 or slots are full', () => {
+    const started = startQuickStartDay1(createTitleGameState(6677), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    shaman.notions = [];
+    shaman.maxNotions = 3;
+
+    // Single unstarted idea -> Cancel enabled, no reorder buttons
+    state.progression.activeIdeas = {
+      idea_a: {
+        defId: 'grub_farm',
+        progress: 0,
+        requiredProgress: 300,
+        assignedShamanId: shaman.id
+      }
+    };
+    const singleHtml = renderSystemModalHtml(state, 'mind', null, null);
+    expect(singleHtml).not.toContain('data-action="move-idea-up"');
+    expect(singleHtml).not.toContain('data-action="move-idea-down"');
+    expect(singleHtml).toContain('data-action="cancel-active-idea"');
+    expect(getIdeaCardHtml(singleHtml, 'idea_a')).not.toContain('disabled');
+
+    // Two ideas: first has progress (Cancel disabled, Up disabled), second is unstarted (Cancel enabled, Down disabled)
+    state.progression.activeIdeas = {
+      idea_a: {
+        defId: 'grub_farm',
+        progress: 120,
+        requiredProgress: 300,
+        assignedShamanId: shaman.id
+      },
+      idea_b: {
+        defId: 'egg_nest',
+        progress: 0,
+        requiredProgress: 300,
+        assignedShamanId: shaman.id
+      }
+    };
+    const twoHtml = renderSystemModalHtml(state, 'mind', null, null);
+    const cardA = getIdeaCardHtml(twoHtml, 'idea_a');
+    const cardB = getIdeaCardHtml(twoHtml, 'idea_b');
+    expect(cardA).toContain('#1');
+    expect(cardB).toContain('#2');
+    expect(cardA).toMatch(/data-action="move-idea-up"[^>]*disabled/);
+    expect(cardA).not.toMatch(/data-action="move-idea-down"[^>]*disabled/);
+    expect(cardA).toMatch(/data-action="cancel-active-idea"[^>]*disabled/);
+    expect(cardA).toContain(t('panels.mind.ideaCancelStartedTitle'));
+
+    expect(cardB).not.toMatch(/data-action="move-idea-up"[^>]*disabled/);
+    expect(cardB).toMatch(/data-action="move-idea-down"[^>]*disabled/);
+    expect(cardB).not.toMatch(/data-action="cancel-active-idea"[^>]*disabled/);
+    expect(cardB).toContain(t('panels.mind.ideaCancelTitle'));
+
+    // Full contemplation slots disable Cancel on unstarted ideas with explanation
+    shaman.notions = [
+      { id: 'n1', defId: 'ladders', discoveredTick: 0 },
+      { id: 'n2', defId: 'pit_traps', discoveredTick: 0 },
+      { id: 'n3', defId: 'clayworks', discoveredTick: 0 }
+    ];
+    const fullHtml = renderSystemModalHtml(state, 'mind', null, null);
+    const fullCardB = getIdeaCardHtml(fullHtml, 'idea_b');
+    expect(fullCardB).toMatch(/data-action="cancel-active-idea"[^>]*disabled/);
+    expect(fullCardB).toContain(t('panels.mind.ideaCancelNoSlotTitle'));
   });
 });

@@ -799,7 +799,7 @@ function getWorkshopActiveProgress(
 ): { pct: number; isTablet: boolean } | null {
   const activeIdeas = Object.values(progression.activeIdeas);
   if (activeIdeas.length > 0) {
-    const lead = [...activeIdeas].sort((a, b) => b.progress - a.progress)[0];
+    const lead = activeIdeas[0];
     const req = Math.max(1, lead.requiredProgress || 100);
     return {
       pct: Math.max(0, Math.min(100, (lead.progress / req) * 100)),

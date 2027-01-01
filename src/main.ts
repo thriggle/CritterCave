@@ -98,8 +98,10 @@ import {
   rallyDefenders
 } from './sim/raids';
 import {
+  cancelActiveIdea,
   dismissShamanNotion,
   promoteNotionToIdea,
+  reorderActiveIdea,
   startTabletDecoding
 } from './sim/progression';
 import { isMentallyGifted } from './sim/stats';
@@ -770,6 +772,27 @@ class CritterCaveApp {
       case 'ponder-notion': {
         if (data.notionId && data.shamanId) {
           const res = promoteNotionToIdea(this.state, data.shamanId, data.notionId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'cancel-active-idea': {
+        if (data.ideaId) {
+          const res = cancelActiveIdea(this.state, data.ideaId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'move-idea-up': {
+        if (data.ideaId) {
+          const res = reorderActiveIdea(this.state, data.ideaId, 'up');
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'move-idea-down': {
+        if (data.ideaId) {
+          const res = reorderActiveIdea(this.state, data.ideaId, 'down');
           if (!res.ok) this.lastActionError = res.error;
         }
         break;
