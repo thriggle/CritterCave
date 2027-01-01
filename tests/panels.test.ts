@@ -15,10 +15,12 @@ import {
   DEFAULT_ROSTER_COLUMN_PREFS,
   DEFAULT_ROSTER_SORT,
   isCognitiveDomain,
+  isModalBlockingSimulation,
   isRosterSortColumn,
   renderSystemModalHtml,
   toggleRosterDomainColumn,
-  toggleRosterSort
+  toggleRosterSort,
+  transitionModalSpeed
 } from '../src/ui/panels';
 
 function getCritterRowHtml(html: string, critterId: string): string {
@@ -768,5 +770,67 @@ describe('Active Ideas Queue Controls', () => {
     const fullCardB = getIdeaCardHtml(fullHtml, 'idea_b');
     expect(fullCardB).toMatch(/data-action="cancel-active-idea"[^>]*disabled/);
     expect(fullCardB).toContain(t('panels.mind.ideaCancelNoSlotTitle'));
+  });
+});
+
+describe("Shaman's Mind Live Speed & Pause Restoration", () => {
+  it('auto-pauses when opening Mind, lets simulation run when unpaused, and restores the prior speed on close or switch', () => {
+    expect(isModalBlockingSimulation('none')).toBe(false);
+    expect(isModalBlockingSimulation('mind')).toBe(false);
+    expect(isModalBlockingSimulation('missions')).toBe(true);
+    expect(isModalBlockingSimulation('roster')).toBe(true);
+    expect(isModalBlockingSimulation('log')).toBe(true);
+
+    // 2x -> open mind (pauses, remembers 2) -> unpause to 1x -> close mind (restores 2)
+    const openFrom2 = transitionModalSpeed('none', 'mind', 2, null);
+    expect(openFrom2).toEqual({ speed: 0, savedMindSpeed: 2 });
+    const closeAfterUnpause = transitionModalSpeed('mind', 'none', 1, openFrom2.savedMindSpeed);
+    expect(closeAfterUnpause).toEqual({ speed: 2, savedMindSpeed: null });
+
+    // 1x -> open mind (pauses, remembers 1) -> close mind (restores 1)
+    const openFrom1 = transitionModalSpeed('none', 'mind', 1, null);
+    expect(openFrom1).toEqual({ speed: 0, savedMindSpeed: 1 });
+    expect(transitionModalSpeed('mind', 'none', 0, openFrom1.savedMindSpeed)).toEqual({
+      speed: 1,
+      savedMindSpeed: null
+    });
+
+    // 0 (paused) -> open mind -> user sets 2x -> close mind (restores 0)
+    const openFrom0 = transitionModalSpeed('none', 'mind', 0, null);
+    expect(openFrom0).toEqual({ speed: 0, savedMindSpeed: 0 });
+    expect(transitionModalSpeed('mind', 'none', 2, openFrom0.savedMindSpeed)).toEqual({
+      speed: 0,
+      savedMindSpeed: null
+    });
+
+    // Switching straight from mind to another modal restores the prior speed immediately
+    expect(transitionModalSpeed('mind', 'roster', 0, 2)).toEqual({
+      speed: 2,
+      savedMindSpeed: null
+    });
+
+    // Re-entering mind while already open is a no-op
+    expect(transitionModalSpeed('mind', 'mind', 1, 2)).toEqual({
+      speed: 1,
+      savedMindSpeed: 2
+    });
+  });
+
+  it("renders synced pause/1x/2x speed controls in the Shaman's Mind header", () => {
+    const started = startQuickStartDay1(createTitleGameState(7788), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    state.speed = 0;
+    const pausedHtml = renderSystemModalHtml(state, 'mind', null, null);
+    expect(pausedHtml).toMatch(/data-action="set-speed" data-speed="0" class="btn-active"/);
+    expect(pausedHtml).toMatch(/data-action="set-speed" data-speed="1" class=""/);
+    expect(pausedHtml).toMatch(/data-action="set-speed" data-speed="2" class=""/);
+
+    state.speed = 2;
+    const fastHtml = renderSystemModalHtml(state, 'mind', null, null);
+    expect(fastHtml).toMatch(/data-action="set-speed" data-speed="2" class="btn-active"/);
+    expect(fastHtml).toMatch(/data-action="set-speed" data-speed="0" class=""/);
   });
 });

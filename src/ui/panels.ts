@@ -50,6 +50,34 @@ export interface MissionBoardSelection {
 
 export type ActiveBottomModal = 'none' | 'mind' | 'missions' | 'roster' | 'log';
 
+export function isModalBlockingSimulation(activeModal: ActiveBottomModal): boolean {
+  return activeModal !== 'none' && activeModal !== 'mind';
+}
+
+export function transitionModalSpeed(
+  prevModal: ActiveBottomModal,
+  nextModal: ActiveBottomModal,
+  currentSpeed: GameState['speed'],
+  savedMindSpeed: GameState['speed'] | null
+): { speed: GameState['speed']; savedMindSpeed: GameState['speed'] | null } {
+  if (prevModal === nextModal) {
+    return { speed: currentSpeed, savedMindSpeed };
+  }
+  if (nextModal === 'mind') {
+    return {
+      speed: 0,
+      savedMindSpeed: savedMindSpeed === null ? currentSpeed : savedMindSpeed
+    };
+  }
+  if (prevModal === 'mind' && savedMindSpeed !== null) {
+    return {
+      speed: savedMindSpeed,
+      savedMindSpeed: null
+    };
+  }
+  return { speed: currentSpeed, savedMindSpeed };
+}
+
 export type RosterDomainSortColumn = `domain:${CognitiveDomain}`;
 
 export type RosterSortColumn =
@@ -747,9 +775,16 @@ export function renderSystemModalHtml(
         `;
 
     return `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
         <h3 style="margin:0;color:var(--accent-gold);">${t('panels.mind.title')}</h3>
-        ${closeBtn}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:4px;">
+            <button data-action="set-speed" data-speed="0" class="${state.speed === 0 ? 'btn-active' : ''}" style="padding:4px 8px;font-size:12px;" aria-label="${t('hud.time.pauseAria')}">⏸</button>
+            <button data-action="set-speed" data-speed="1" class="${state.speed === 1 ? 'btn-active' : ''}" style="padding:4px 8px;font-size:12px;" aria-label="${t('hud.time.speed1Aria')}">${t('hud.time.speed1Label')}</button>
+            <button data-action="set-speed" data-speed="2" class="${state.speed === 2 ? 'btn-active' : ''}" style="padding:4px 8px;font-size:12px;" aria-label="${t('hud.time.speed2Aria')}">${t('hud.time.speed2Label')}</button>
+          </div>
+          ${closeBtn}
+        </div>
       </div>
       ${errorBanner}
       <div class="three-col">
