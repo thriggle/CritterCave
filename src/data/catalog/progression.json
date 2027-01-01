@@ -26,6 +26,18 @@
       "baseWeight": 1.15,
       "traitWeights": { "imagination": 0.3, "awareness": 0.3, "selfReflection": 0.4 }
     },
+    "job_prioritization": {
+      "id": "job_prioritization",
+      "name": "What Comes First in the Warren?",
+      "description": "When digging, farming, crafting, and egg tending all tug at our kin at once, setting a clear order of priorities could keep every station running smoothly.",
+      "unlocksFactId": "job_prioritization",
+      "ponderTicks": 300,
+      "primaryDomain": "social",
+      "triggers": ["multi_chamber", "has_eggs", "low_food"],
+      "witnessTags": ["chamber_dug", "built_den", "egg_laid", "tended_wounds"],
+      "baseWeight": 1.15,
+      "traitWeights": { "imagination": 0.25, "awareness": 0.35, "selfReflection": 0.4 }
+    },
     "shell_heraldry": {
       "id": "shell_heraldry",
       "name": "Mottled Shells & Changing Scales",
@@ -436,6 +448,12 @@
       "id": "brood_discipline",
       "name": "Brood Discipline & Matchmaking",
       "description": "Unlocks colony-wide and per-critter Breeding Toggles to prevent famine and selectively pair high-trait lineages.",
+      "category": "survival"
+    },
+    "job_prioritization": {
+      "id": "job_prioritization",
+      "name": "Ordered Duty Priorities",
+      "description": "Unlocks the Job Priorities panel inside the Critter Roster to fine-tune autonomous task priority numbers across the warren.",
       "category": "survival"
     },
     "shell_heraldry": {

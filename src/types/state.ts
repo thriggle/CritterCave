@@ -98,6 +98,39 @@ export type JobDuty =
   | 'study_heal'
   | 'defend';
 
+export type JobPriorityKey =
+  | 'self_awaken'
+  | 'farm_urgent'
+  | 'workshop_study'
+  | 'auto_forage'
+  | 'build_slot'
+  | 'receive_notion'
+  | 'dig_chamber'
+  | 'craft_slot'
+  | 'expand_chamber'
+  | 'workshop_heal'
+  | 'convey_notion'
+  | 'tend_grub_farm'
+  | 'workshop_apprentice'
+  | 'tend_egg_nest';
+
+export const ALL_JOB_PRIORITY_KEYS: JobPriorityKey[] = [
+  'self_awaken',
+  'farm_urgent',
+  'workshop_study',
+  'auto_forage',
+  'build_slot',
+  'receive_notion',
+  'dig_chamber',
+  'craft_slot',
+  'expand_chamber',
+  'workshop_heal',
+  'convey_notion',
+  'tend_grub_farm',
+  'workshop_apprentice',
+  'tend_egg_nest'
+];
+
 export const ALL_JOB_DUTIES: JobDuty[] = [
   'dig',
   'build_craft',
@@ -441,6 +474,7 @@ export interface Cave {
   shamanForageAutoPilot: boolean;
   autoForageThresholdDays: number; // 0 = disabled, e.g. 1.25 = auto-forage below 1.25 days of food
   foodReserveDays: number; // Derived remaining days of edible food at current colony burn
+  jobPriorities?: Partial<Record<JobPriorityKey, number>>; // Optional player overrides (1-150)
   breedingEnabled: boolean;
   revealedToOutsiders?: boolean;
   lastRaidCheckDay?: number;

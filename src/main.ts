@@ -53,8 +53,12 @@ import {
 } from './sim/intro';
 import {
   getShamanContemplationCandidates,
+  getCaveJobPriority,
+  isJobPriorityKey,
+  resetCaveJobPriority,
   selectShamanContemplationNotion,
   setCaveAutoForageThreshold,
+  setCaveJobPriority,
   toggleCritterJobDuty
 } from './sim/jobs';
 import {
@@ -170,6 +174,7 @@ class CritterCaveApp {
     critterId: null,
     draft: ''
   };
+  private rosterPrioritiesOpen = false;
   private pendingFocusRenameInput = false;
   private pendingSyncRenameInputValue = false;
   private quickStartOpen = false;
@@ -418,6 +423,28 @@ class CritterCaveApp {
         this.rosterRename.draft = input.value;
         return;
       }
+      if (input.dataset.jobPrioritySlider || input.dataset.jobPriorityInput) {
+        const rawKey = input.dataset.jobPrioritySlider ?? input.dataset.jobPriorityInput;
+        if (!isJobPriorityKey(rawKey)) return;
+        const trimmed = input.value.trim();
+        if (trimmed === '') return;
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed)) return;
+        const res = setCaveJobPriority(this.state, rawKey, parsed);
+        if (!res.ok) return;
+        const valText = String(res.value);
+        const badgeEl = overlay.querySelector(`[data-job-priority-val="${rawKey}"]`);
+        if (badgeEl) badgeEl.textContent = valText;
+        const sliderEl = overlay.querySelector(
+          `[data-job-priority-slider="${rawKey}"]`
+        ) as HTMLInputElement | null;
+        if (sliderEl && sliderEl !== input) sliderEl.value = valText;
+        const numEl = overlay.querySelector(
+          `[data-job-priority-input="${rawKey}"]`
+        ) as HTMLInputElement | null;
+        if (numEl && numEl !== input) numEl.value = valText;
+        return;
+      }
       if (!input.dataset.audioSlider) return;
       const key = input.dataset.audioSlider as keyof Pick<
         AudioPrefs,
@@ -444,6 +471,27 @@ class CritterCaveApp {
             : '🔊';
         muteBtn.classList.toggle('btn-active', effectiveMuted);
       }
+    });
+
+    overlay.addEventListener('change', (e) => {
+      const input = e.target as HTMLInputElement | null;
+      if (!input) return;
+      const rawKey = input.dataset.jobPrioritySlider ?? input.dataset.jobPriorityInput;
+      if (!rawKey || !isJobPriorityKey(rawKey)) return;
+      const trimmed = input.value.trim();
+      if (trimmed !== '') {
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) {
+          const res = setCaveJobPriority(this.state, rawKey, parsed);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            this.lastActionError = null;
+            this.triggerAutosave();
+          }
+        }
+      }
+      this.syncDom(true);
     });
 
     window.addEventListener('pointerdown', (e) => {
@@ -892,6 +940,49 @@ class CritterCaveApp {
           ...this.rosterColumns,
           pickerOpen: !this.rosterColumns.pickerOpen
         };
+        break;
+      }
+      case 'toggle-roster-priorities-picker': {
+        this.rosterPrioritiesOpen = !this.rosterPrioritiesOpen;
+        break;
+      }
+      case 'step-job-priority': {
+        if (isJobPriorityKey(data.priorityKey) && data.delta !== undefined) {
+          const cave = this.state.caves[this.state.activeCaveId];
+          const delta = Number(data.delta);
+          if (cave && Number.isFinite(delta)) {
+            const nextVal = getCaveJobPriority(cave, data.priorityKey) + delta;
+            const res = setCaveJobPriority(this.state, data.priorityKey, nextVal);
+            if (!res.ok) {
+              this.lastActionError = res.error;
+            } else {
+              audioManager.playUiTap();
+              this.triggerAutosave();
+            }
+          }
+        }
+        break;
+      }
+      case 'reset-job-priority': {
+        if (isJobPriorityKey(data.priorityKey)) {
+          const res = resetCaveJobPriority(this.state, data.priorityKey);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            audioManager.playUiTap();
+            this.triggerAutosave();
+          }
+        }
+        break;
+      }
+      case 'reset-all-job-priorities': {
+        const res = resetCaveJobPriority(this.state);
+        if (!res.ok) {
+          this.lastActionError = res.error;
+        } else {
+          audioManager.playUiTap();
+          this.triggerAutosave();
+        }
         break;
       }
       case 'toggle-roster-domain-col': {
@@ -1881,7 +1972,8 @@ class CritterCaveApp {
         this.missionBoardSelection,
         this.rosterSort,
         this.rosterColumns,
-        this.rosterRename
+        this.rosterRename,
+        this.rosterPrioritiesOpen
       )
     );
     if (this.pendingSyncRenameInputValue || this.pendingFocusRenameInput) {

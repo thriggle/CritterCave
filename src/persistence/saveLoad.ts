@@ -1,5 +1,6 @@
 import { AUTOSAVE_STORAGE_KEY, DEFAULT_MAX_NOTIONS, SAVE_VERSION } from '../data/constants';
 import { t } from '../data/strings';
+import { clampJobPriority, isJobPriorityKey } from '../sim/jobs';
 import { AppPhase, GameState, SaveFile } from '../types/state';
 
 export type SaveValidationResult =
@@ -151,6 +152,16 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
         }
       }
     }
+    if (cave.jobPriorities !== undefined) {
+      if (!isPlainObject(cave.jobPriorities)) {
+        return { ok: false, error: t('save.error.malformedJobPriorities', { caveId }) };
+      }
+      for (const value of Object.values(cave.jobPriorities)) {
+        if (!isFiniteNumber(value)) {
+          return { ok: false, error: t('save.error.malformedJobPriorities', { caveId }) };
+        }
+      }
+    }
   }
 
   for (const [critterId, critter] of Object.entries(state.critters)) {
@@ -224,6 +235,19 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     }
     if (typeof cave.revealedToOutsiders !== 'boolean') {
       cave.revealedToOutsiders = false;
+    }
+    if (isPlainObject(cave.jobPriorities)) {
+      const cleaned: NonNullable<typeof cave.jobPriorities> = {};
+      for (const [key, val] of Object.entries(cave.jobPriorities)) {
+        if (isJobPriorityKey(key) && isFiniteNumber(val)) {
+          cleaned[key] = clampJobPriority(val);
+        }
+      }
+      if (Object.keys(cleaned).length > 0) {
+        cave.jobPriorities = cleaned;
+      } else {
+        delete cave.jobPriorities;
+      }
     }
   }
   for (const critter of Object.values(cleanClone.state.critters)) {

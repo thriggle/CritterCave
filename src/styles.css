@@ -649,6 +649,189 @@ button.btn-danger {
   font-size: 11px;
 }
 
+/* Job Priorities Panel (Desktop + Mobile) */
+.job-priorities-panel {
+  margin-bottom: 10px;
+  gap: 10px;
+}
+
+.job-priorities-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.job-priorities-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.job-priorities-reset-all {
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.job-priorities-order {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.job-priorities-order-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.job-priorities-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.job-priority-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.job-priority-card.is-modified {
+  background: rgba(240, 190, 99, 0.07);
+  border-color: rgba(240, 190, 99, 0.42);
+}
+
+.job-priority-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.job-priority-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.job-priority-title strong {
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-priority-duty {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.job-priority-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.job-priority-head-right .badge {
+  min-width: 34px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.job-priority-reset-btn {
+  padding: 2px 6px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.job-priority-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.job-priority-controls {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px 58px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.job-priority-step-btn {
+  padding: 0;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.job-priority-slider {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent-gold);
+  cursor: pointer;
+}
+
+.job-priority-num-input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 2px 5px;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+  background: rgba(15, 19, 26, 0.9);
+  border: 1px solid rgba(214, 188, 148, 0.36);
+  border-radius: 7px;
+  outline: none;
+}
+
+.job-priority-num-input:focus {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 0 1px rgba(240, 190, 99, 0.35);
+}
+
+.job-priority-num-input::-webkit-outer-spin-button,
+.job-priority-num-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.job-priority-num-input {
+  -moz-appearance: textfield;
+}
+
 .muted {
   color: var(--text-muted);
 }
@@ -1201,6 +1384,31 @@ button.btn-danger {
     min-width: 720px;
   }
 
+  .job-priorities-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .job-priority-title strong {
+    white-space: normal;
+  }
+
+  .job-priority-controls {
+    grid-template-columns: 40px minmax(0, 1fr) 40px 56px;
+  }
+
+  .job-priority-step-btn,
+  .job-priority-num-input {
+    height: 40px;
+  }
+
+  .job-priority-slider {
+    min-height: 40px;
+  }
+
+  .job-priorities-reset-all {
+    align-self: flex-start;
+  }
+
   .ui-backdrop {
     padding: max(10px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
   }
@@ -1284,6 +1492,15 @@ button.btn-danger {
     font-size: 10px;
     padding: 4px 2px;
   }
+
+  .job-priority-card {
+    padding: 8px;
+  }
+
+  .job-priority-controls {
+    grid-template-columns: 40px minmax(0, 1fr) 40px 52px;
+    gap: 5px;
+  }
 }
 
 /* Touch target minimums for compact viewports and coarse pointers */
@@ -1297,7 +1514,23 @@ button.btn-danger {
     min-height: 40px;
   }
 
-  .audio-slider-row input[type='range'] {
-    min-height: 32px;
+  .audio-slider-row input[type='range'],
+  .job-priority-slider {
+    min-height: 36px;
+  }
+
+  .job-priority-num-input {
+    min-height: 40px;
+    font-size: 16px;
+  }
+
+  .job-priority-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
+  .job-priority-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
   }
 }

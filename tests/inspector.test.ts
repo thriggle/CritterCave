@@ -78,17 +78,12 @@ describe('Inspector Component Build Cost Highlighting', () => {
     );
     expect(eggNestHtml).toContain('disabled');
 
-    // Locked component renders lock text without cost-missing spans
-    const armoryHtml = getBuildOptionHtml(html, 'armory');
-    const armoryReqFact = FACT_CATALOG[COMPONENT_CATALOG.armory.requiredFact!]?.name ?? '';
-    expect(armoryHtml).toContain(
-      t('inspector.chamber.lockedWrap', {
-        hint: t('inspector.chamber.lockArmory', {
-          fact: armoryReqFact || t('inspector.chamber.lockArmoryDefault')
-        })
-      })
-    );
-    expect(armoryHtml).not.toContain('cost-missing');
+    // Locked components are hidden from build options
+    expect(html).not.toContain('data-component="armory"');
+    expect(html).not.toContain(COMPONENT_CATALOG.armory.name);
+    expect(html).not.toContain('data-component="grub_farm"');
+    expect(html).not.toContain('data-component="clayworks"');
+    expect(html).not.toContain('🔒 Locked');
   });
 
   it('highlights ingredients that fall short due to reservations on other slots', () => {
@@ -191,11 +186,14 @@ describe('Inspector Component Build Cost Highlighting', () => {
     expect(capHtml).not.toContain('cost-missing');
     expect(capHtml).not.toContain('disabled');
 
-    const totemHtml = getCraftOptionHtml(html, 'totem_headdress');
-    expect(totemHtml).toContain(
+    // Locked equipment recipes are hidden from the crafting bench
+    expect(html).not.toContain('data-item-id="totem_headdress"');
+    expect(html).not.toContain(getItemDef('totem_headdress')!.name);
+    expect(html).not.toContain('data-item-id="bone_staff"');
+    expect(html).not.toContain('data-item-id="grub_farming_stick"');
+    expect(html).not.toContain(
       t('common.requiresFact', { fact: FACT_CATALOG.shaman_regalia.name })
     );
-    expect(totemHtml).not.toContain('cost-missing');
 
     // Queued same recipe checks targetQueueCount = 2 -> needs 2 wood, 4 stone total
     slot.craftingItemId = 'stone_pick';
@@ -215,6 +213,44 @@ describe('Inspector Component Build Cost Highlighting', () => {
       })
     );
     expect(queuedPickHtml).toContain('disabled');
+  });
+
+  it('hides the crafting bench when no recipes are unlocked unless a craft is active', () => {
+    const start = startQuickStartDay1(createTitleGameState(789), []);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const starterChamber = Object.values(cave.chambers)[0];
+    const slot = starterChamber.slots[0];
+    slot.component = 'shaman_workshop';
+    slot.buildingComponent = null;
+    slot.craftingItemId = null;
+    slot.craftQueueCount = 0;
+    slot.deliveredMaterials = {};
+    state.selectedEntity = { type: 'chamber', id: starterChamber.id };
+    state.progression.facts = [];
+
+    const emptyHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(emptyHtml).not.toContain(t('inspector.craft.heading'));
+    expect(emptyHtml).not.toContain('data-action="craft-slot-item"');
+
+    slot.craftingItemId = 'stone_pick';
+    slot.craftQueueCount = 1;
+    slot.deliveredMaterials = {};
+    const activeHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(activeHtml).toContain(t('inspector.craft.heading'));
+    expect(activeHtml).toContain('data-action="cancel-slot-craft"');
+    expect(activeHtml).not.toContain('data-action="craft-slot-item"');
   });
 
   it('highlights missing ingredients for tunnel enhancements', () => {

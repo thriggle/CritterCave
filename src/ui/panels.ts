@@ -8,7 +8,14 @@ import { escapeHtml } from './escapeHtml';
 import {
   buildCaveJobBoard,
   calculateCaveFoodReserve,
-  ensureCritterJobDuties
+  countModifiedJobPriorities,
+  DEFAULT_JOB_PRIORITIES,
+  ensureCritterJobDuties,
+  getCaveJobPriority,
+  JOB_PRIORITY_MAX,
+  JOB_PRIORITY_META,
+  JOB_PRIORITY_MIN,
+  JOB_PRIORITY_STEP
 } from '../sim/jobs';
 import {
   ALL_MISSION_TYPES,
@@ -24,6 +31,7 @@ import {
   ALL_COGNITIVE_DOMAINS,
   ALL_FORAGE_CATEGORIES,
   ALL_JOB_DUTIES,
+  ALL_JOB_PRIORITY_KEYS,
   COGNITIVE_DOMAIN_GROUPS,
   CognitiveDomain,
   Critter,
@@ -343,7 +351,8 @@ export function renderSystemModalHtml(
   missionBoardSelection?: MissionBoardSelection,
   rosterSort: RosterSortState = DEFAULT_ROSTER_SORT,
   rosterColumns: RosterColumnPrefs = DEFAULT_ROSTER_COLUMN_PREFS,
-  rosterRename?: RosterRenameState | null
+  rosterRename?: RosterRenameState | null,
+  rosterPrioritiesOpen = false
 ): string {
   if (state.phase !== 'playing' || activeModal === 'none') return '';
 
@@ -908,6 +917,7 @@ export function renderSystemModalHtml(
   if (activeModal === 'roster') {
     const cave = state.caves[state.activeCaveId];
     const knowsBroodDiscipline = state.progression.facts.includes('brood_discipline');
+    const knowsJobPrioritization = state.progression.facts.includes('job_prioritization');
     const visibleDomains = ALL_COGNITIVE_DOMAINS.filter((d) =>
       rosterColumns.visibleDomains.includes(d)
     );
@@ -941,6 +951,139 @@ export function renderSystemModalHtml(
                title="${allAllowed ? t('panels.roster.pauseAllTitle') : t('panels.roster.allowAllTitle')}"
              >${allAllowed ? t('panels.roster.pauseAllBtn') : t('panels.roster.allowAllBtn')}</button>
            </div>`
+        : '';
+
+    const modifiedPriorityCount = knowsJobPrioritization ? countModifiedJobPriorities(cave) : 0;
+    const prioritiesBtnHtml = knowsJobPrioritization
+      ? `<button
+          type="button"
+          data-action="toggle-roster-priorities-picker"
+          class="${rosterPrioritiesOpen ? 'btn-active' : ''}"
+          style="padding:3px 8px;font-size:11px;white-space:nowrap;"
+          title="${escapeHtml(t('panels.roster.prioritiesBtnTitle'))}"
+        >${
+          modifiedPriorityCount > 0
+            ? t('panels.roster.prioritiesBtnModified', { count: modifiedPriorityCount })
+            : t('panels.roster.prioritiesBtn')
+        }</button>`
+      : '';
+
+    const prioritiesPanelHtml =
+      knowsJobPrioritization && rosterPrioritiesOpen
+        ? (() => {
+            const topOrder = [...ALL_JOB_PRIORITY_KEYS]
+              .sort(
+                (a, b) =>
+                  getCaveJobPriority(cave, b) - getCaveJobPriority(cave, a) ||
+                  DEFAULT_JOB_PRIORITIES[b] - DEFAULT_JOB_PRIORITIES[a]
+              )
+              .slice(0, 6)
+              .map((key, idx) => {
+                const meta = JOB_PRIORITY_META[key];
+                const val = getCaveJobPriority(cave, key);
+                const modified = val !== DEFAULT_JOB_PRIORITIES[key];
+                return `<span class="badge ${modified ? 'badge-pos' : ''}" style="font-size:10.5px;">#${idx + 1} ${meta.icon} ${escapeHtml(meta.label)} (${val})</span>`;
+              })
+              .join('');
+
+            const cardsHtml = ALL_JOB_PRIORITY_KEYS.map((key) => {
+              const meta = JOB_PRIORITY_META[key];
+              const defaultVal = DEFAULT_JOB_PRIORITIES[key];
+              const currentVal = getCaveJobPriority(cave, key);
+              const isModified = currentVal !== defaultVal;
+              const dutyMeta = JOB_DUTY_META[meta.duty];
+              const escapedLabel = escapeHtml(meta.label);
+
+              return `
+                <div class="job-priority-card${isModified ? ' is-modified' : ''}">
+                  <div class="job-priority-card-head">
+                    <div class="job-priority-title">
+                      <span aria-hidden="true">${meta.icon}</span>
+                      <strong>${escapedLabel}</strong>
+                      <span class="job-priority-duty">${dutyMeta.icon} ${dutyMeta.shortLabel}</span>
+                    </div>
+                    <div class="job-priority-head-right">
+                      <span
+                        class="badge ${isModified ? 'badge-pos' : ''}"
+                        data-job-priority-val="${key}"
+                      >${currentVal}</span>
+                      <button
+                        type="button"
+                        class="job-priority-reset-btn"
+                        data-action="reset-job-priority"
+                        data-priority-key="${key}"
+                        ${isModified ? '' : 'disabled'}
+                      >${isModified ? t('panels.roster.prioritiesResetOne', { val: defaultVal }) : t('panels.roster.prioritiesDefault', { val: defaultVal })}</button>
+                    </div>
+                  </div>
+                  <div class="job-priority-hint">${escapeHtml(meta.hint)}</div>
+                  <div class="job-priority-controls">
+                    <button
+                      type="button"
+                      class="job-priority-step-btn"
+                      data-action="step-job-priority"
+                      data-priority-key="${key}"
+                      data-delta="-${JOB_PRIORITY_STEP}"
+                      aria-label="${escapeHtml(t('panels.roster.prioritiesStepDownAria', { label: meta.label, step: JOB_PRIORITY_STEP }))}"
+                      ${currentVal <= JOB_PRIORITY_MIN ? 'disabled' : ''}
+                    >−</button>
+                    <input
+                      type="range"
+                      class="job-priority-slider"
+                      min="${JOB_PRIORITY_MIN}"
+                      max="${JOB_PRIORITY_MAX}"
+                      step="1"
+                      value="${currentVal}"
+                      data-job-priority-slider="${key}"
+                      aria-label="${escapeHtml(t('panels.roster.prioritiesSliderAria', { label: meta.label }))}"
+                    />
+                    <button
+                      type="button"
+                      class="job-priority-step-btn"
+                      data-action="step-job-priority"
+                      data-priority-key="${key}"
+                      data-delta="${JOB_PRIORITY_STEP}"
+                      aria-label="${escapeHtml(t('panels.roster.prioritiesStepUpAria', { label: meta.label, step: JOB_PRIORITY_STEP }))}"
+                      ${currentVal >= JOB_PRIORITY_MAX ? 'disabled' : ''}
+                    >+</button>
+                    <input
+                      type="number"
+                      class="job-priority-num-input"
+                      min="${JOB_PRIORITY_MIN}"
+                      max="${JOB_PRIORITY_MAX}"
+                      step="1"
+                      inputmode="numeric"
+                      value="${currentVal}"
+                      data-job-priority-input="${key}"
+                      aria-label="${escapeHtml(t('panels.roster.prioritiesInputAria', { label: meta.label }))}"
+                    />
+                  </div>
+                </div>
+              `;
+            }).join('');
+
+            return `
+              <div class="section-card job-priorities-panel">
+                <div class="job-priorities-header">
+                  <div class="job-priorities-header-copy">
+                    <div class="section-heading">${t('panels.roster.prioritiesHeading')}</div>
+                    <span class="small-note">${t('panels.roster.prioritiesNote', { min: JOB_PRIORITY_MIN, max: JOB_PRIORITY_MAX })}</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-action="reset-all-job-priorities"
+                    class="job-priorities-reset-all"
+                    ${modifiedPriorityCount === 0 ? 'disabled' : ''}
+                  >${t('panels.roster.prioritiesResetAll')}</button>
+                </div>
+                <div class="job-priorities-order">
+                  <span class="small-note"><strong>${t('panels.roster.prioritiesTopOrder')}</strong></span>
+                  <div class="job-priorities-order-chips">${topOrder}</div>
+                </div>
+                <div class="job-priorities-grid">${cardsHtml}</div>
+              </div>
+            `;
+          })()
         : '';
 
     const columnsBtnHtml = `<button
@@ -1174,9 +1317,11 @@ export function renderSystemModalHtml(
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           ${courtshipAllControlHtml}
+          ${prioritiesBtnHtml}
           ${columnsBtnHtml}
         </div>
       </div>
+      ${prioritiesPanelHtml}
       ${columnPickerHtml}
       <div class="roster-table-wrap">
         <table class="roster-table">

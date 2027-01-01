@@ -558,3 +558,70 @@ describe('Critter Roster Column Sorting', () => {
     expect(hiddenSortHtml).toContain(`>${t('panels.roster.col.hunger')} ▲</button>`);
   });
 });
+
+describe('Colony Job Priorities Panel', () => {
+  it('hides job priority controls while job_prioritization Fact is locked and shows responsive controls once unlocked', () => {
+    const started = startQuickStartDay1(createTitleGameState(3344), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const cave = state.caves[state.activeCaveId];
+
+    // Locked: button and panel hidden even if open flag is true
+    const lockedHtml = renderSystemModalHtml(
+      state,
+      'roster',
+      null,
+      null,
+      undefined,
+      DEFAULT_ROSTER_SORT,
+      DEFAULT_ROSTER_COLUMN_PREFS,
+      null,
+      true
+    );
+    expect(lockedHtml).not.toContain('data-action="toggle-roster-priorities-picker"');
+    expect(lockedHtml).not.toContain('job-priorities-panel');
+
+    // Unlocked + collapsed: shows Priorities button without panel
+    state.progression.facts.push('job_prioritization');
+    const collapsedHtml = renderSystemModalHtml(
+      state,
+      'roster',
+      null,
+      null,
+      undefined,
+      DEFAULT_ROSTER_SORT,
+      DEFAULT_ROSTER_COLUMN_PREFS,
+      null,
+      false
+    );
+    expect(collapsedHtml).toContain('data-action="toggle-roster-priorities-picker"');
+    expect(collapsedHtml).toContain(t('panels.roster.prioritiesBtn'));
+    expect(collapsedHtml).not.toContain('job-priorities-panel');
+
+    // Unlocked + expanded with custom override: shows modified badge, top order preview, and all slider/number controls
+    cave.jobPriorities = { tend_egg_nest: 120 };
+    const expandedHtml = renderSystemModalHtml(
+      state,
+      'roster',
+      null,
+      null,
+      undefined,
+      DEFAULT_ROSTER_SORT,
+      DEFAULT_ROSTER_COLUMN_PREFS,
+      null,
+      true
+    );
+    expect(expandedHtml).toContain(t('panels.roster.prioritiesBtnModified', { count: 1 }));
+    expect(expandedHtml).toContain('job-priorities-panel');
+    expect(expandedHtml).toContain('data-job-priority-slider="tend_egg_nest"');
+    expect(expandedHtml).toContain('data-job-priority-input="tend_egg_nest"');
+    expect(expandedHtml).toContain('data-job-priority-val="tend_egg_nest"');
+    expect(expandedHtml).toContain('data-action="step-job-priority"');
+    expect(expandedHtml).toContain('data-action="reset-job-priority"');
+    expect(expandedHtml).toContain('data-action="reset-all-job-priorities"');
+    expect(expandedHtml).toContain('inputmode="numeric"');
+    expect(expandedHtml).toContain(`#1 🥚 ${t('job.priority.tend_egg_nest.label')} (120)`);
+  });
+});

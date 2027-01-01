@@ -110,11 +110,14 @@ function renderSlotCraftingBenchHtml(
   slot: ChamberSlot
 ): string {
   if (!slot.component) return '';
-  const recipes = getCraftableItemsForComponent(slot.component);
-  if (recipes.length === 0) return '';
+  const recipes = getCraftableItemsForComponent(slot.component).filter(
+    (def) => !def.requiredFact || state.progression.facts.includes(def.requiredFact)
+  );
+  const hasActiveCraft = Boolean(slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0);
+  if (recipes.length === 0 && !hasActiveCraft) return '';
 
   let activeCraftHtml = '';
-  if (slot.craftingItemId && (slot.craftQueueCount ?? 0) > 0) {
+  if (hasActiveCraft && slot.craftingItemId) {
     const activeDef = getItemDef(slot.craftingItemId);
     const pct = Math.min(100, Math.floor(slot.craftProgress ?? 0));
     const inputParts = Object.entries(activeDef?.craftCost ?? {})
@@ -148,7 +151,6 @@ function renderSlotCraftingBenchHtml(
 
   const recipeRows = recipes
     .map((def) => {
-      const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
       const sameRecipe = slot.craftingItemId === def.id && (slot.craftQueueCount ?? 0) > 0;
       const targetQueueCount = (sameRecipe ? slot.craftQueueCount ?? 0 : 0) + 1;
       const excludeSlot = { chamberId: chamber.id, slotIndex: slot.index };
@@ -165,9 +167,6 @@ function renderSlotCraftingBenchHtml(
         });
       const canAfford = ingredientStates.every((entry) => !entry.short);
       const costHtml = formatCostIngredientsHtml(ingredientStates);
-      const reqFactName = def.requiredFact
-        ? FACT_CATALOG[def.requiredFact]?.name ?? def.requiredFact
-        : '';
       const modSummary = summarizeEquipModifiers(def);
 
       return `
@@ -176,7 +175,7 @@ function renderSlotCraftingBenchHtml(
             <span class="build-option-name" style="font-size:11.5px;">${def.name}</span>
             <span class="build-option-cost" style="font-size:10.5px;color:#c8f0be;">${modSummary}</span>
             <span class="build-option-cost" style="font-size:10.5px;">
-              ${unlocked ? t('common.costFormat', { cost: costHtml || t('common.free') }) : t('common.requiresFact', { fact: reqFactName })}
+              ${t('common.costFormat', { cost: costHtml || t('common.free') })}
             </span>
           </div>
           <button
@@ -184,7 +183,7 @@ function renderSlotCraftingBenchHtml(
             data-chamber-id="${chamber.id}"
             data-slot-index="${slot.index}"
             data-item-id="${def.id}"
-            ${!unlocked || !canAfford ? 'disabled' : ''}
+            ${!canAfford ? 'disabled' : ''}
             style="padding:4px 8px;font-size:11px;"
           >
             ${t('common.craft')}
@@ -962,69 +961,56 @@ function renderChamberInspector(
       }
 
       // Empty Slot -> Build catalog options
-      const buildOptions = BUILDABLE_COMPONENTS.map((compId) => {
+      const buildOptions = BUILDABLE_COMPONENTS.filter((compId) => {
         const def = COMPONENT_CATALOG[compId];
-        const unlocked = !def.requiredFact || state.progression.facts.includes(def.requiredFact);
-        const excludeSlot = { chamberId: chamber.id, slotIndex: slot.index };
-        const ingredientStates = Object.entries(def.cost)
-          .filter(([, req]) => req > 0)
-          .map(([itemId, req]) => {
-            const available = getAvailableCaveMaterialCount(cave, itemId, excludeSlot);
-            const reserved = getReservedCaveMaterialCount(cave, itemId, excludeSlot);
-            return {
-              name: getItemDef(itemId)?.name ?? itemId,
-              req,
-              reserved,
-              short: available < req
-            };
-          });
-        const canAfford = ingredientStates.every((entry) => !entry.short);
-        const costHtml = formatCostIngredientsHtml(ingredientStates);
-        const reservedShortfalls =
-          unlocked && !canAfford
+        return !def.requiredFact || state.progression.facts.includes(def.requiredFact);
+      })
+        .map((compId) => {
+          const def = COMPONENT_CATALOG[compId];
+          const excludeSlot = { chamberId: chamber.id, slotIndex: slot.index };
+          const ingredientStates = Object.entries(def.cost)
+            .filter(([, req]) => req > 0)
+            .map(([itemId, req]) => {
+              const available = getAvailableCaveMaterialCount(cave, itemId, excludeSlot);
+              const reserved = getReservedCaveMaterialCount(cave, itemId, excludeSlot);
+              return {
+                name: getItemDef(itemId)?.name ?? itemId,
+                req,
+                reserved,
+                short: available < req
+              };
+            });
+          const canAfford = ingredientStates.every((entry) => !entry.short);
+          const costHtml = formatCostIngredientsHtml(ingredientStates);
+          const reservedShortfalls = !canAfford
             ? ingredientStates
                 .filter((entry) => entry.reserved > 0 && entry.short)
                 .map((entry) => t('common.reservedSuffix', { count: entry.reserved, name: entry.name }))
             : [];
-        const reservedHint =
-          reservedShortfalls.length > 0 ? ` (${reservedShortfalls.join(', ')})` : '';
+          const reservedHint =
+            reservedShortfalls.length > 0 ? ` (${reservedShortfalls.join(', ')})` : '';
 
-        const reqFactName = def.requiredFact
-          ? FACT_CATALOG[def.requiredFact]?.name ?? def.requiredFact
-          : '';
-        const lockHint =
-          compId === 'grub_farm'
-            ? t('inspector.chamber.lockGrubFarm')
-            : compId === 'fire_pit'
-              ? t('inspector.chamber.lockFirePit')
-              : compId === 'treasure_horde'
-                ? t('inspector.chamber.lockTreasureHorde')
-                : compId === 'egg_nest'
-                  ? t('inspector.chamber.lockEggNest', { fact: reqFactName || t('inspector.chamber.lockEggNestDefault') })
-                  : compId === 'armory'
-                    ? t('inspector.chamber.lockArmory', { fact: reqFactName || t('inspector.chamber.lockArmoryDefault') })
-                    : t('inspector.chamber.lockDefault', { fact: reqFactName });
-
-        return `
-          <div class="build-option">
-            <div class="build-option-info">
-              <span class="build-option-name">${def.name}</span>
-              <span class="build-option-cost">
-                ${unlocked ? `${t('common.costFormat', { cost: costHtml || t('common.free') })}${reservedHint}` : t('inspector.chamber.lockedWrap', { hint: lockHint })}
-              </span>
+          return `
+            <div class="build-option">
+              <div class="build-option-info">
+                <span class="build-option-name">${def.name}</span>
+                <span class="build-option-cost">
+                  ${t('common.costFormat', { cost: costHtml || t('common.free') })}${reservedHint}
+                </span>
+              </div>
+              <button
+                data-action="build-component"
+                data-chamber-id="${chamber.id}"
+                data-slot-index="${slot.index}"
+                data-component="${compId}"
+                ${!canAfford ? 'disabled' : ''}
+              >
+                ${t('common.build')}
+              </button>
             </div>
-            <button
-              data-action="build-component"
-              data-chamber-id="${chamber.id}"
-              data-slot-index="${slot.index}"
-              data-component="${compId}"
-              ${!unlocked || !canAfford ? 'disabled' : ''}
-            >
-              ${t('common.build')}
-            </button>
-          </div>
-        `;
-      }).join('');
+          `;
+        })
+        .join('');
 
       return `
         <div class="section-card">

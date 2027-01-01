@@ -281,4 +281,43 @@ describe('Save/Load Persistence & Schema Validation', () => {
     rawEgg.evenIncubationTicks = -10;
     expect(importSave(JSON.stringify(legacyRaw)).ok).toBe(false);
   });
+
+  it('round-trips cave jobPriorities, clamps out-of-range overrides, and rejects malformed maps', () => {
+    const started = startQuickStartDay1(createTitleGameState(9955), []);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const cave = state.caves[state.activeCaveId];
+    cave.jobPriorities = { tend_egg_nest: 112, dig_chamber: 40 };
+
+    const imported = importSave(exportSave(state));
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    expect(imported.saveFile.state.caves[cave.id].jobPriorities).toEqual({
+      tend_egg_nest: 112,
+      dig_chamber: 40
+    });
+
+    // Out-of-range numbers clamp cleanly and unknown keys are stripped
+    const raw = JSON.parse(exportSave(state));
+    raw.state.caves[cave.id].jobPriorities = {
+      tend_egg_nest: 999,
+      dig_chamber: -20,
+      not_a_real_key: 50
+    };
+    const clamped = importSave(JSON.stringify(raw));
+    expect(clamped.ok).toBe(true);
+    if (!clamped.ok) return;
+    expect(clamped.saveFile.state.caves[cave.id].jobPriorities).toEqual({
+      tend_egg_nest: 150,
+      dig_chamber: 1
+    });
+
+    // Non-object or non-numeric value fails validation
+    raw.state.caves[cave.id].jobPriorities = { tend_egg_nest: 'high' };
+    expect(importSave(JSON.stringify(raw)).ok).toBe(false);
+    raw.state.caves[cave.id].jobPriorities = ['tend_egg_nest'];
+    expect(importSave(JSON.stringify(raw)).ok).toBe(false);
+  });
 });

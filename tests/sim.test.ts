@@ -35,9 +35,14 @@ import {
   buildCaveJobBoard,
   calculateCaveFoodReserve,
   cleanupStaleNotionTransfers,
+  countModifiedJobPriorities,
+  DEFAULT_JOB_PRIORITIES,
+  getCaveJobPriority,
   getShamanContemplationCandidates,
+  resetCaveJobPriority,
   selectShamanContemplationNotion,
   setCaveAutoForageThreshold,
+  setCaveJobPriority,
   stepJobBoardAssignments,
   toggleCritterJobDuty
 } from '../src/sim/jobs';
@@ -2214,5 +2219,66 @@ describe('Ration Fetching & Tunnel Movement', () => {
     expect(critterB.starvingAlerted).toBe(false);
     expect(critterB.activity).not.toBe('fetching_rations');
     expect(critterB.location.chamberId).toBe(starter.id);
+  });
+
+  it('gates custom job priorities behind job_prioritization Fact and re-orders live Job Board assignments', () => {
+    const start = startQuickStartDay1(createTitleGameState(9912), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+
+    // Gated before unlocking Fact
+    expect(setCaveJobPriority(state, 'tend_egg_nest', 120).ok).toBe(false);
+    expect(resetCaveJobPriority(state).ok).toBe(false);
+
+    // Unlock Fact -> clamp, modify, reset one, reset all
+    state.progression.facts.push('job_prioritization');
+    expect(setCaveJobPriority(state, 'tend_egg_nest', 999)).toEqual({ ok: true, value: 150 });
+    expect(setCaveJobPriority(state, 'dig_chamber', -5)).toEqual({ ok: true, value: 1 });
+    expect(countModifiedJobPriorities(cave)).toBe(2);
+    expect(resetCaveJobPriority(state, 'dig_chamber').ok).toBe(true);
+    expect(getCaveJobPriority(cave, 'dig_chamber')).toBe(DEFAULT_JOB_PRIORITIES.dig_chamber);
+    expect(countModifiedJobPriorities(cave)).toBe(1);
+    expect(setCaveJobPriority(state, 'tend_egg_nest', DEFAULT_JOB_PRIORITIES.tend_egg_nest).ok).toBe(
+      true
+    );
+    expect(cave.jobPriorities).toBeUndefined();
+
+    // Live Job Board reordering: raising tend_egg_nest above dig_chamber prioritizes egg tending!
+    const nestChamber = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['egg_nest']);
+    const digPlan = planFreeformChamberDig(state, 'chamber_starter', { x: 350, y: 425 }, 'small');
+    expect(digPlan.ok).toBe(true);
+    if (!digPlan.ok) return;
+
+    const egg = Object.values(state.eggs)[0];
+    egg.chamberId = nestChamber.id;
+    egg.nestedSlotIndex = 0;
+
+    // Default order: dig_chamber (84) > tend_egg_nest (64)
+    const defaultBoard = buildCaveJobBoard(state, cave);
+    const defaultDigIdx = defaultBoard.findIndex((j) => j.kind === 'dig_chamber');
+    const defaultNestIdx = defaultBoard.findIndex((j) => j.kind === 'tend_egg_nest');
+    expect(defaultDigIdx).toBeGreaterThan(-1);
+    expect(defaultNestIdx).toBeGreaterThan(defaultDigIdx);
+
+    // Override tend_egg_nest to 110 -> moves ahead of dig_chamber and claims idle worker first
+    expect(setCaveJobPriority(state, 'tend_egg_nest', 110).ok).toBe(true);
+    const customBoard = buildCaveJobBoard(state, cave);
+    expect(customBoard[0].kind).toBe('tend_egg_nest');
+    expect(customBoard[0].basePriority).toBe(110);
+
+    // Busy shaman so only worker polls the board
+    shaman.assignment = { mode: 'chamber', targetId: digPlan.chamberId, slotIndex: null, pinned: true };
+    worker.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+    worker.activity = 'idle';
+    worker.needs.hunger = 95;
+    worker.needs.energy = 95;
+    stepJobBoardAssignments(state);
+    expect(worker.assignment.targetId).toBe(nestChamber.id);
+    expect(worker.assignment.slotIndex).toBe(0);
   });
 });
