@@ -799,7 +799,7 @@ function getWorkshopActiveProgress(
 ): { pct: number; isTablet: boolean } | null {
   const activeIdeas = Object.values(progression.activeIdeas);
   if (activeIdeas.length > 0) {
-    const lead = [...activeIdeas].sort((a, b) => b.progress - a.progress)[0];
+    const lead = activeIdeas[0];
     const req = Math.max(1, lead.requiredProgress || 100);
     return {
       pct: Math.max(0, Math.min(100, (lead.progress / req) * 100)),
@@ -1007,9 +1007,9 @@ function drawChamberNode(
         } else {
           ctx.beginPath();
           ctx.ellipse(ex, ey, 4.1, 5.2, rot, 0, Math.PI * 2);
-          ctx.fillStyle = egg.starterProtected ? '#fff3d6' : '#dce6f2';
+          ctx.fillStyle = '#dce6f2';
           ctx.fill();
-          ctx.strokeStyle = egg.starterProtected ? '#6e573b' : '#526880';
+          ctx.strokeStyle = '#526880';
           ctx.lineWidth = 1.1;
           ctx.stroke();
         }
@@ -1023,13 +1023,18 @@ function drawChamberNode(
           ctx.fill();
         }
 
-        // Cooling viability ring for unprotected floor eggs
-        if (!egg.starterProtected) {
-          const coolRatio = Math.max(0, Math.min(1, (egg.viableTicksRemaining ?? 3600) / 3600));
+        // Slow floor incubation progress ring (0.25x uneven incubation)
+        const progRatio = Math.max(0, Math.min(1, (egg.progress ?? 0) / 100));
+        ctx.beginPath();
+        ctx.arc(ex, ey, 6.4, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(82, 104, 128, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        if (progRatio > 0) {
           ctx.beginPath();
-          ctx.arc(ex, ey, 6.4, -Math.PI / 2, -Math.PI / 2 + coolRatio * Math.PI * 2);
-          ctx.strokeStyle = coolRatio < 0.35 ? '#ff8478' : '#7ec8e3';
-          ctx.lineWidth = 1.3;
+          ctx.arc(ex, ey, 6.4, -Math.PI / 2, -Math.PI / 2 + progRatio * Math.PI * 2);
+          ctx.strokeStyle = '#7ec8e3';
+          ctx.lineWidth = 1.4;
           ctx.stroke();
         }
       });

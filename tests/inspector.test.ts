@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { COMPONENT_CATALOG, ENHANCEMENT_CATALOG } from '../src/data/components';
 import { getItemDef } from '../src/data/items';
-import { FACT_CATALOG } from '../src/data/progression';
 import { t } from '../src/data/strings';
 import { createEggEntity, createTitleGameState } from '../src/sim/factory';
 import { startQuickStartDay1 } from '../src/sim/intro';
@@ -78,17 +77,12 @@ describe('Inspector Component Build Cost Highlighting', () => {
     );
     expect(eggNestHtml).toContain('disabled');
 
-    // Locked component renders lock text without cost-missing spans
-    const armoryHtml = getBuildOptionHtml(html, 'armory');
-    const armoryReqFact = FACT_CATALOG[COMPONENT_CATALOG.armory.requiredFact!]?.name ?? '';
-    expect(armoryHtml).toContain(
-      t('inspector.chamber.lockedWrap', {
-        hint: t('inspector.chamber.lockArmory', {
-          fact: armoryReqFact || t('inspector.chamber.lockArmoryDefault')
-        })
-      })
-    );
-    expect(armoryHtml).not.toContain('cost-missing');
+    // Locked components are hidden from build options
+    expect(html).not.toContain('data-component="armory"');
+    expect(html).not.toContain(COMPONENT_CATALOG.armory.name);
+    expect(html).not.toContain('data-component="grub_farm"');
+    expect(html).not.toContain('data-component="clayworks"');
+    expect(html).not.toContain('🔒 Locked');
   });
 
   it('highlights ingredients that fall short due to reservations on other slots', () => {
@@ -191,11 +185,12 @@ describe('Inspector Component Build Cost Highlighting', () => {
     expect(capHtml).not.toContain('cost-missing');
     expect(capHtml).not.toContain('disabled');
 
-    const totemHtml = getCraftOptionHtml(html, 'totem_headdress');
-    expect(totemHtml).toContain(
-      t('common.requiresFact', { fact: FACT_CATALOG.shaman_regalia.name })
-    );
-    expect(totemHtml).not.toContain('cost-missing');
+    // Locked equipment recipes are hidden from the crafting bench
+    expect(html).not.toContain('data-item-id="totem_headdress"');
+    expect(html).not.toContain(getItemDef('totem_headdress')!.name);
+    expect(html).not.toContain('data-item-id="bone_staff"');
+    expect(html).not.toContain('data-item-id="grub_farming_stick"');
+    expect(html).not.toContain('🔒 Requires');
 
     // Queued same recipe checks targetQueueCount = 2 -> needs 2 wood, 4 stone total
     slot.craftingItemId = 'stone_pick';
@@ -215,6 +210,44 @@ describe('Inspector Component Build Cost Highlighting', () => {
       })
     );
     expect(queuedPickHtml).toContain('disabled');
+  });
+
+  it('hides the crafting bench when no recipes are unlocked unless a craft is active', () => {
+    const start = startQuickStartDay1(createTitleGameState(789), []);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const starterChamber = Object.values(cave.chambers)[0];
+    const slot = starterChamber.slots[0];
+    slot.component = 'shaman_workshop';
+    slot.buildingComponent = null;
+    slot.craftingItemId = null;
+    slot.craftQueueCount = 0;
+    slot.deliveredMaterials = {};
+    state.selectedEntity = { type: 'chamber', id: starterChamber.id };
+    state.progression.facts = [];
+
+    const emptyHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(emptyHtml).not.toContain(t('inspector.craft.heading'));
+    expect(emptyHtml).not.toContain('data-action="craft-slot-item"');
+
+    slot.craftingItemId = 'stone_pick';
+    slot.craftQueueCount = 1;
+    slot.deliveredMaterials = {};
+    const activeHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(activeHtml).toContain(t('inspector.craft.heading'));
+    expect(activeHtml).toContain('data-action="cancel-slot-craft"');
+    expect(activeHtml).not.toContain('data-action="craft-slot-item"');
   });
 
   it('highlights missing ingredients for tunnel enhancements', () => {
@@ -269,18 +302,57 @@ describe('Inspector Component Build Cost Highlighting', () => {
     );
     expect(disguiseHtml).toContain('disabled');
 
-    // Locked enhancement shows lock text without cost-missing
+    // Locked enhancements are hidden from tunnel enhancement options
     state.progression.facts = state.progression.facts.filter((f) => f !== 'pit_traps');
     const lockedHtml = renderInspectorHtml(
       state,
       { mode: 'none', originChamberId: null, digSize: 'small' },
       null
     );
-    const lockedPitHtml = getEnhancementOptionHtml(lockedHtml, 'pit_trap');
-    expect(lockedPitHtml).toContain(
-      t('common.requiresFact', { fact: FACT_CATALOG.pit_traps.name })
+    expect(lockedHtml).not.toContain('data-enhancement="pit_trap"');
+    expect(lockedHtml).not.toContain(ENHANCEMENT_CATALOG.pit_trap.name);
+    expect(lockedHtml).not.toContain('🔒');
+    // Already-installed enhancements stay visible even without the fact
+    state.progression.facts = state.progression.facts.filter((f) => f !== 'ladders');
+    const installedNoFactHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
     );
-    expect(lockedPitHtml).not.toContain('cost-missing');
+    const installedLadderHtml = getEnhancementOptionHtml(installedNoFactHtml, 'ladder');
+    expect(installedLadderHtml).toContain(t('inspector.connection.installed'));
+  });
+
+  it('hides the Expand to Large button until large_chambers is unlocked', () => {
+    const start = startQuickStartDay1(createTitleGameState(567), []);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const starterChamber = Object.values(cave.chambers)[0];
+    starterChamber.size = 'small';
+    starterChamber.expandingToLarge = false;
+    state.selectedEntity = { type: 'chamber', id: starterChamber.id };
+    state.progression.facts = state.progression.facts.filter((f) => f !== 'large_chambers');
+
+    const lockedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(lockedHtml).not.toContain('data-action="expand-large"');
+    expect(lockedHtml).not.toContain('Large Cavern (Undiscovered)');
+    expect(lockedHtml).not.toContain('🔒');
+
+    state.progression.facts.push('large_chambers');
+    const unlockedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(unlockedHtml).toContain('data-action="expand-large"');
+    expect(unlockedHtml).toContain(t('inspector.chamber.expandBtnOn'));
   });
 });
 
@@ -400,5 +472,69 @@ describe('Inspector Collapse Controls', () => {
     expect(confirmHtml).toContain(looseSummary);
     expect(confirmHtml).toContain('data-action="confirm-collapse-chamber"');
     expect(confirmHtml).toContain('data-action="cancel-collapse-chamber"');
+  });
+
+  it('shows egg tending state immediately, gates quality forecast behind shell_heraldry, and displays hatched quality on critter', () => {
+    const started = startQuickStartDay1(createTitleGameState(9105), ['trapped_critter']);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+
+    const state = started.state;
+    const cave = state.caves[state.activeCaveId];
+    const dig = planFreeformChamberDig(state, 'chamber_starter', { x: 458, y: 325 }, 'small');
+    expect(dig.ok).toBe(true);
+    if (!dig.ok) return;
+    const nursery = cave.chambers[dig.chamberId];
+    nursery.excavated = true;
+    nursery.digProgress = 100;
+    nursery.slots[0].component = 'egg_nest';
+
+    state.eggs = {};
+    const egg = createEggEntity(state, cave.id, nursery.id, {
+      nestedSlotIndex: 0,
+      evenIncubationTicks: 900,
+      unevenIncubationTicks: 400
+    });
+    egg.progress = 42;
+    state.eggs[egg.id] = egg;
+    state.selectedEntity = { type: 'chamber', id: nursery.id };
+
+    // Untended without shell_heraldry -> shows Untended 0.25×, hides numeric forecast
+    const untendedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(untendedHtml).toContain(t('inspector.chamber.eggNestedUntended', { slot: 1 }));
+    expect(untendedHtml).toContain(t('inspector.chamber.eggQualityUnread'));
+
+    // Staff caregiver + unlock shell_heraldry -> shows Tended 1.0× and Robust (90% even • 900t even / 400t uneven)
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    worker.location.chamberId = nursery.id;
+    worker.location.movingToChamberId = null;
+    worker.activity = 'working';
+    worker.assignment = { mode: 'chamber', targetId: nursery.id, slotIndex: 0, pinned: true };
+    state.progression.facts.push('shell_heraldry');
+
+    const tendedHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(tendedHtml).toContain(t('inspector.chamber.eggNestedTended', { slot: 1 }));
+    expect(tendedHtml).toContain('90% even');
+    expect(tendedHtml).toContain('900t even / 400t uneven');
+
+    // Hatched critter displays incubation quality & epigenetic trait deltas
+    worker.incubationQuality = 'robust';
+    worker.incubationTraitDeltas = { bravery: 1, awareness: 1 };
+    state.selectedEntity = { type: 'critter', id: worker.id };
+    const critterHtml = renderInspectorHtml(
+      state,
+      { mode: 'none', originChamberId: null, digSize: 'small' },
+      null
+    );
+    expect(critterHtml).toContain(t('common.incubationQuality.robust'));
+    expect(critterHtml).toContain('bravery +1, awareness +1');
   });
 });

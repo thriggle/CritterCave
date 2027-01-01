@@ -27,7 +27,8 @@ describe('Critter Forge — Progression DAG Linter', () => {
     expect(bundle.facts.shell_heraldry).toBeDefined();
     expect(bundle.items.totem_headdress.requiredFact).toBe('shaman_regalia');
     expect(bundle.items.bone_staff.requiredFact).toBe('shaman_regalia');
-    expect(bundle.items.cold_egg.category).toBe('food');
+    expect(bundle.incubationTuning?.baseIncubationTicks).toBe(2400);
+    expect(bundle.incubationTuning?.untendedSpeedMultiplier).toBe(0.25);
   });
 
   it('validates flawed Notions without MISSING_UNLOCK_FACT and catches broken item craft recipes', () => {
@@ -218,7 +219,7 @@ describe('Critter Forge — Two-Stage Egg & Diet Incubation Matrix', () => {
 
     const warm = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 260, lightTicks: 100, materials: {}, elemental: {} },
+      { heatTicks: 1040, lightTicks: 400, materials: {}, elemental: {} },
       []
     );
     expect(warm.winningArchetype).toBe('ember');
@@ -226,7 +227,7 @@ describe('Critter Forge — Two-Stage Egg & Diet Incubation Matrix', () => {
 
     const warmMeat = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 260, lightTicks: 100, materials: {}, elemental: {} },
+      { heatTicks: 1040, lightTicks: 400, materials: {}, elemental: {} },
       [],
       { meat: 2 }
     );
@@ -234,21 +235,21 @@ describe('Critter Forge — Two-Stage Egg & Diet Incubation Matrix', () => {
 
     const earth = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 50, lightTicks: 100, materials: {}, elemental: { earth: 200 } },
+      { heatTicks: 200, lightTicks: 400, materials: {}, elemental: { earth: 800 } },
       []
     );
     expect(earth.winningArchetype).toBe('burrower');
 
     const dragon = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 600, lightTicks: 200, materials: { gold: 500 }, elemental: {} },
+      { heatTicks: 2400, lightTicks: 800, materials: { gold: 2000 }, elemental: {} },
       ['draconic_incubation']
     );
     expect(dragon.winningArchetype).toBe('dragon_hatchling');
 
     const base = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 120, lightTicks: 120, materials: {}, elemental: {} },
+      { heatTicks: 480, lightTicks: 480, materials: {}, elemental: {} },
       []
     );
     expect(base.winningArchetype).toBe('base');
@@ -256,7 +257,7 @@ describe('Critter Forge — Two-Stage Egg & Diet Incubation Matrix', () => {
     // Phase 2 expanded two-stage combinations
     const creekRunner = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 80, lightTicks: 100, materials: { water: 120 }, elemental: {} },
+      { heatTicks: 320, lightTicks: 400, materials: { water: 480 }, elemental: {} },
       [],
       { fish: 2 }
     );
@@ -264,7 +265,7 @@ describe('Critter Forge — Two-Stage Egg & Diet Incubation Matrix', () => {
 
     const ironhide = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 80, lightTicks: 100, materials: {}, elemental: { earth: 180 } },
+      { heatTicks: 320, lightTicks: 400, materials: {}, elemental: { earth: 720 } },
       [],
       { bugs: 3 }
     );
@@ -272,7 +273,7 @@ describe('Critter Forge — Two-Stage Egg & Diet Incubation Matrix', () => {
 
     const herbweaver = evaluateIncubationMatrix(
       bundle.incubationRules,
-      { heatTicks: 30, lightTicks: 20, materials: {}, elemental: {} },
+      { heatTicks: 120, lightTicks: 80, materials: {}, elemental: {} },
       [],
       { herbs: 2 }
     );

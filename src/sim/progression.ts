@@ -17,6 +17,7 @@ import {
   ChamberSlot,
   CognitiveDomain,
   Critter,
+  CritterNotion,
   GameState
 } from '../types/state';
 import {
@@ -486,12 +487,13 @@ export function promoteNotionToIdea(
 
   const ideaId = nextId(state, 'idea');
 
-  shaman.notions.splice(idx, 1);
+  const [removedNotion] = shaman.notions.splice(idx, 1);
   state.progression.activeIdeas[ideaId] = {
     defId: notion.defId,
     progress: 0,
     requiredProgress: Math.max(1, def.ponderTicks),
-    assignedShamanId: shamanId
+    assignedShamanId: shamanId,
+    originalNotion: { ...removedNotion }
   };
 
   addLog(
@@ -500,6 +502,122 @@ export function promoteNotionToIdea(
     t('sim.progression.logQueuedIdea', { shaman: shaman.name, notion: def.name })
   );
   return { ok: true, ideaId };
+}
+
+function findShamanForRestoredNotion(
+  state: GameState,
+  preferredShamanId: string | null
+): Critter | null {
+  const preferred = preferredShamanId ? state.critters[preferredShamanId] : undefined;
+  if (
+    preferred &&
+    preferred.caveId === state.activeCaveId &&
+    preferred.needs.health > 0 &&
+    preferred.role === 'shaman' &&
+    hasOpenNotionSlot(preferred)
+  ) {
+    return preferred;
+  }
+  return (
+    Object.values(state.critters).find(
+      (c) =>
+        c.caveId === state.activeCaveId &&
+        c.needs.health > 0 &&
+        c.role === 'shaman' &&
+        hasOpenNotionSlot(c)
+    ) ?? null
+  );
+}
+
+/**
+ * Returns true if a living Shaman in the active cave has an open contemplation slot to receive
+ * a cancelled unstarted Idea back.
+ */
+export function canRestoreCancelledIdea(
+  state: GameState,
+  preferredShamanId: string | null
+): boolean {
+  return findShamanForRestoredNotion(state, preferredShamanId) !== null;
+}
+
+/**
+ * Cancels an Active Idea from the Workshop queue ONLY if no progress has accumulated yet,
+ * restoring the Notion back into a living Shaman's contemplation slots.
+ */
+export function cancelActiveIdea(
+  state: GameState,
+  ideaId: string
+): { ok: true; defId: string; restoredToShamanId: string } | { ok: false; error: string } {
+  const idea = state.progression.activeIdeas[ideaId];
+  if (!idea) {
+    return { ok: false, error: t('sim.progression.errorIdeaNotFound') };
+  }
+  if (idea.progress > 0) {
+    return { ok: false, error: t('sim.progression.errorCancelInProgress') };
+  }
+
+  const targetShaman = findShamanForRestoredNotion(state, idea.assignedShamanId);
+  if (!targetShaman) {
+    return { ok: false, error: t('sim.progression.errorCancelNoSlot') };
+  }
+
+  if (!Array.isArray(targetShaman.notions)) {
+    targetShaman.notions = [];
+  }
+  const alreadyHeld = targetShaman.notions.some((n) => n.defId === idea.defId);
+  if (!alreadyHeld) {
+    const restored: CritterNotion = idea.originalNotion
+      ? { ...idea.originalNotion }
+      : {
+          id: nextId(state, 'notion'),
+          defId: idea.defId,
+          discoveredTick: state.tick,
+          source: 'observation',
+          sparkedByCritterId: targetShaman.id
+        };
+    targetShaman.notions.push(restored);
+  }
+
+  delete state.progression.activeIdeas[ideaId];
+  const def = NOTION_CATALOG[idea.defId];
+  addLog(
+    state,
+    'info',
+    t('sim.progression.logCancelledIdea', {
+      shaman: targetShaman.name,
+      notion: def?.name ?? idea.defId
+    })
+  );
+  return { ok: true, defId: idea.defId, restoredToShamanId: targetShaman.id };
+}
+
+/**
+ * Moves an Active Idea one position up or down in the Workshop queue while preserving
+ * accumulated progress across all queued Ideas.
+ */
+export function reorderActiveIdea(
+  state: GameState,
+  ideaId: string,
+  direction: 'up' | 'down'
+): { ok: true } | { ok: false; error: string } {
+  const entries = Object.entries(state.progression.activeIdeas);
+  const idx = entries.findIndex(([id]) => id === ideaId);
+  if (idx < 0) {
+    return { ok: false, error: t('sim.progression.errorIdeaNotFound') };
+  }
+
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= entries.length) {
+    return { ok: true };
+  }
+
+  [entries[idx], entries[targetIdx]] = [entries[targetIdx], entries[idx]];
+  const reordered: typeof state.progression.activeIdeas = {};
+  for (const [id, idea] of entries) {
+    reordered[id] = idea;
+  }
+  state.progression.activeIdeas = reordered;
+  return { ok: true };
 }
 
 /**
@@ -650,9 +768,7 @@ export function advanceWorkshopWork(
 
   const ideaEntries = Object.entries(state.progression.activeIdeas);
   if (ideaEntries.length > 0) {
-    const chosen =
-      ideaEntries.find(([, idea]) => idea.assignedShamanId === shaman.id) ?? ideaEntries[0];
-    const [ideaId, idea] = chosen;
+    const [ideaId, idea] = ideaEntries[0];
     const notionDef = NOTION_CATALOG[idea.defId];
 
     // High-rationality Shamans sift flawed misconceptions noticeably faster

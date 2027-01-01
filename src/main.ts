@@ -53,8 +53,12 @@ import {
 } from './sim/intro';
 import {
   getShamanContemplationCandidates,
+  getCaveJobPriority,
+  isJobPriorityKey,
+  resetCaveJobPriority,
   selectShamanContemplationNotion,
   setCaveAutoForageThreshold,
+  setCaveJobPriority,
   toggleCritterJobDuty
 } from './sim/jobs';
 import {
@@ -94,8 +98,10 @@ import {
   rallyDefenders
 } from './sim/raids';
 import {
+  cancelActiveIdea,
   dismissShamanNotion,
   promoteNotionToIdea,
+  reorderActiveIdea,
   startTabletDecoding
 } from './sim/progression';
 import { isMentallyGifted } from './sim/stats';
@@ -133,6 +139,7 @@ import {
   DEFAULT_ROSTER_COLUMN_PREFS,
   DEFAULT_ROSTER_SORT,
   isCognitiveDomain,
+  isModalBlockingSimulation,
   isRosterSortColumn,
   MissionBoardSelection,
   renderBottomBarHtml,
@@ -141,7 +148,8 @@ import {
   RosterRenameState,
   RosterSortState,
   toggleRosterDomainColumn,
-  toggleRosterSort
+  toggleRosterSort,
+  transitionModalSpeed
 } from './ui/panels';
 
 class CritterCaveApp {
@@ -155,6 +163,7 @@ class CritterCaveApp {
     digSize: 'small'
   };
   private activeModal: ActiveBottomModal = 'none';
+  private mindModalPrevSpeed: GameState['speed'] | null = null;
   private selectedLogId: string | null = null;
   private missionBoardSelection: MissionBoardSelection = {
     type: 'gather',
@@ -170,6 +179,7 @@ class CritterCaveApp {
     critterId: null,
     draft: ''
   };
+  private rosterPrioritiesOpen = false;
   private pendingFocusRenameInput = false;
   private pendingSyncRenameInputValue = false;
   private quickStartOpen = false;
@@ -356,7 +366,7 @@ class CritterCaveApp {
         } else if (this.contemplationOpen) {
           this.contemplationOpen = false;
         } else if (this.activeModal !== 'none') {
-          this.activeModal = 'none';
+          this.setActiveModal('none');
         } else if (this.isCompactViewport() && this.inspectorSheetState !== 'closed') {
           this.inspectorSheetState = 'closed';
         }
@@ -418,6 +428,28 @@ class CritterCaveApp {
         this.rosterRename.draft = input.value;
         return;
       }
+      if (input.dataset.jobPrioritySlider || input.dataset.jobPriorityInput) {
+        const rawKey = input.dataset.jobPrioritySlider ?? input.dataset.jobPriorityInput;
+        if (!isJobPriorityKey(rawKey)) return;
+        const trimmed = input.value.trim();
+        if (trimmed === '') return;
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed)) return;
+        const res = setCaveJobPriority(this.state, rawKey, parsed);
+        if (!res.ok) return;
+        const valText = String(res.value);
+        const badgeEl = overlay.querySelector(`[data-job-priority-val="${rawKey}"]`);
+        if (badgeEl) badgeEl.textContent = valText;
+        const sliderEl = overlay.querySelector(
+          `[data-job-priority-slider="${rawKey}"]`
+        ) as HTMLInputElement | null;
+        if (sliderEl && sliderEl !== input) sliderEl.value = valText;
+        const numEl = overlay.querySelector(
+          `[data-job-priority-input="${rawKey}"]`
+        ) as HTMLInputElement | null;
+        if (numEl && numEl !== input) numEl.value = valText;
+        return;
+      }
       if (!input.dataset.audioSlider) return;
       const key = input.dataset.audioSlider as keyof Pick<
         AudioPrefs,
@@ -444,6 +476,27 @@ class CritterCaveApp {
             : '🔊';
         muteBtn.classList.toggle('btn-active', effectiveMuted);
       }
+    });
+
+    overlay.addEventListener('change', (e) => {
+      const input = e.target as HTMLInputElement | null;
+      if (!input) return;
+      const rawKey = input.dataset.jobPrioritySlider ?? input.dataset.jobPriorityInput;
+      if (!rawKey || !isJobPriorityKey(rawKey)) return;
+      const trimmed = input.value.trim();
+      if (trimmed !== '') {
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) {
+          const res = setCaveJobPriority(this.state, rawKey, parsed);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            this.lastActionError = null;
+            this.triggerAutosave();
+          }
+        }
+      }
+      this.syncDom(true);
     });
 
     window.addEventListener('pointerdown', (e) => {
@@ -606,6 +659,8 @@ class CritterCaveApp {
         this.quickStartOpen = false;
         this.contemplationOpen = false;
         this.missionOutcome = null;
+        this.activeModal = 'none';
+        this.mindModalPrevSpeed = null;
         this.audioPopoverOpen = false;
         this.mobileMenuOpen = false;
         this.resourcePopoverOpen = false;
@@ -684,19 +739,13 @@ class CritterCaveApp {
       }
       case 'toggle-modal': {
         const targetModal = (data.modal ?? 'none') as ActiveBottomModal;
-        this.activeModal = this.activeModal === targetModal ? 'none' : targetModal;
+        this.setActiveModal(this.activeModal === targetModal ? 'none' : targetModal);
         this.mobileMenuOpen = false;
         this.resourcePopoverOpen = false;
-        if (this.activeModal !== 'log') {
-          this.selectedLogId = null;
-        }
-        if (this.activeModal !== 'roster') {
-          this.rosterRename = { critterId: null, draft: '' };
-        }
         break;
       }
       case 'open-latest-log': {
-        this.activeModal = 'log';
+        this.setActiveModal('log');
         this.selectedLogId = data.logId ?? this.state.eventLog[0]?.id ?? null;
         break;
       }
@@ -714,7 +763,7 @@ class CritterCaveApp {
           this.state.selectedEntity = { type: eType, id: eId };
           this.inspectorSheetState = 'peek';
           this.pendingCollapseChamberId = null;
-          this.activeModal = 'none';
+          this.setActiveModal('none');
           this.selectedLogId = null;
         }
         break;
@@ -722,6 +771,27 @@ class CritterCaveApp {
       case 'ponder-notion': {
         if (data.notionId && data.shamanId) {
           const res = promoteNotionToIdea(this.state, data.shamanId, data.notionId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'cancel-active-idea': {
+        if (data.ideaId) {
+          const res = cancelActiveIdea(this.state, data.ideaId);
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'move-idea-up': {
+        if (data.ideaId) {
+          const res = reorderActiveIdea(this.state, data.ideaId, 'up');
+          if (!res.ok) this.lastActionError = res.error;
+        }
+        break;
+      }
+      case 'move-idea-down': {
+        if (data.ideaId) {
+          const res = reorderActiveIdea(this.state, data.ideaId, 'down');
           if (!res.ok) this.lastActionError = res.error;
         }
         break;
@@ -751,7 +821,7 @@ class CritterCaveApp {
       }
       case 'open-mind-from-contemplation': {
         this.contemplationOpen = false;
-        this.activeModal = 'mind';
+        this.setActiveModal('mind');
         break;
       }
       case 'pick-contemplated-notion': {
@@ -826,7 +896,7 @@ class CritterCaveApp {
           case 'open_shamans_mind': {
             this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
             this.inspectorSheetState = 'closed';
-            this.activeModal = 'mind';
+            this.setActiveModal('mind');
             break;
           }
         }
@@ -892,6 +962,49 @@ class CritterCaveApp {
           ...this.rosterColumns,
           pickerOpen: !this.rosterColumns.pickerOpen
         };
+        break;
+      }
+      case 'toggle-roster-priorities-picker': {
+        this.rosterPrioritiesOpen = !this.rosterPrioritiesOpen;
+        break;
+      }
+      case 'step-job-priority': {
+        if (isJobPriorityKey(data.priorityKey) && data.delta !== undefined) {
+          const cave = this.state.caves[this.state.activeCaveId];
+          const delta = Number(data.delta);
+          if (cave && Number.isFinite(delta)) {
+            const nextVal = getCaveJobPriority(cave, data.priorityKey) + delta;
+            const res = setCaveJobPriority(this.state, data.priorityKey, nextVal);
+            if (!res.ok) {
+              this.lastActionError = res.error;
+            } else {
+              audioManager.playUiTap();
+              this.triggerAutosave();
+            }
+          }
+        }
+        break;
+      }
+      case 'reset-job-priority': {
+        if (isJobPriorityKey(data.priorityKey)) {
+          const res = resetCaveJobPriority(this.state, data.priorityKey);
+          if (!res.ok) {
+            this.lastActionError = res.error;
+          } else {
+            audioManager.playUiTap();
+            this.triggerAutosave();
+          }
+        }
+        break;
+      }
+      case 'reset-all-job-priorities': {
+        const res = resetCaveJobPriority(this.state);
+        if (!res.ok) {
+          this.lastActionError = res.error;
+        } else {
+          audioManager.playUiTap();
+          this.triggerAutosave();
+        }
         break;
       }
       case 'toggle-roster-domain-col': {
@@ -1026,7 +1139,7 @@ class CritterCaveApp {
           this.state.selectedEntity = { type: 'critter', id: data.critterId };
           this.inspectorSheetState = 'peek';
           this.pendingCollapseChamberId = null;
-          this.activeModal = 'none';
+          this.setActiveModal('none');
           this.rosterRename = { critterId: null, draft: '' };
         }
         break;
@@ -1532,9 +1645,28 @@ class CritterCaveApp {
       }
       case 'open-mind-from-outcome': {
         this.missionOutcome = null;
-        this.activeModal = 'mind';
+        this.setActiveModal('mind');
         break;
       }
+    }
+  }
+
+  private setActiveModal(nextModal: ActiveBottomModal): void {
+    const prevModal = this.activeModal;
+    const speedRes = transitionModalSpeed(
+      prevModal,
+      nextModal,
+      this.state.speed,
+      this.mindModalPrevSpeed
+    );
+    this.state.speed = speedRes.speed;
+    this.mindModalPrevSpeed = speedRes.savedMindSpeed;
+    this.activeModal = nextModal;
+    if (nextModal !== 'log') {
+      this.selectedLogId = null;
+    }
+    if (nextModal !== 'roster') {
+      this.rosterRename = { critterId: null, draft: '' };
     }
   }
 
@@ -1763,6 +1895,7 @@ class CritterCaveApp {
     this.digTool = { mode: 'none', originChamberId: null, digSize: 'small' };
     this.pendingCollapseChamberId = null;
     this.activeModal = 'none';
+    this.mindModalPrevSpeed = null;
     this.quickStartOpen = false;
     this.missionOutcome = null;
     this.mobileMenuOpen = false;
@@ -1881,7 +2014,8 @@ class CritterCaveApp {
         this.missionBoardSelection,
         this.rosterSort,
         this.rosterColumns,
-        this.rosterRename
+        this.rosterRename,
+        this.rosterPrioritiesOpen
       )
     );
     if (this.pendingSyncRenameInputValue || this.pendingFocusRenameInput) {
@@ -1928,13 +2062,13 @@ class CritterCaveApp {
       }
     }
 
-    // Fixed-timestep simulation accumulator (auto-pauses whenever any modal dialog is open)
+    // Fixed-timestep simulation accumulator (auto-pauses for blocking modals; Shaman's Mind uses normal pause speed)
     const modalBlocking =
       this.missionOutcome !== null ||
       this.state.pendingEvents.length > 0 ||
       Boolean(this.state.tutorial?.activePrompt) ||
       this.contemplationOpen ||
-      this.activeModal !== 'none';
+      isModalBlockingSimulation(this.activeModal);
     if (this.state.phase === 'playing' && this.state.speed > 0 && !modalBlocking) {
       const rate =
         this.state.speed === 2 ? TICKS_PER_SECOND_2X : TICKS_PER_SECOND_1X;

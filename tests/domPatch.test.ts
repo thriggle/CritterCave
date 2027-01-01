@@ -276,4 +276,47 @@ describe('morphChildren', () => {
     expect(liveRoot.childNodes[1]).toBe(unfocused);
     expect(unfocused.value).toBe('60');
   });
+
+  it('preserves keyed job priority slider, input, and badge nodes across updates', () => {
+    const slider = el('input', {
+      type: 'range',
+      'data-job-priority-slider': 'tend_egg_nest',
+      value: '64'
+    });
+    const numInput = el('input', {
+      type: 'number',
+      'data-job-priority-input': 'tend_egg_nest',
+      value: '64'
+    });
+    const badge = el('span', { 'data-job-priority-val': 'tend_egg_nest' }, ['64']);
+    const liveRoot = el('div', {}, [slider, numInput, badge]);
+
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = { activeElement: numInput };
+    try {
+      const nextRoot = el('div', {}, [
+        el('input', {
+          type: 'range',
+          'data-job-priority-slider': 'tend_egg_nest',
+          value: '95'
+        }),
+        el('input', {
+          type: 'number',
+          'data-job-priority-input': 'tend_egg_nest',
+          value: '95'
+        }),
+        el('span', { 'data-job-priority-val': 'tend_egg_nest' }, ['95'])
+      ]);
+      morphChildren(liveRoot as unknown as ParentNode, nextRoot as unknown as ParentNode);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+
+    expect(liveRoot.childNodes[0]).toBe(slider);
+    expect(slider.value).toBe('95');
+    expect(liveRoot.childNodes[1]).toBe(numInput);
+    expect(numInput.value).toBe('64');
+    expect(liveRoot.childNodes[2]).toBe(badge);
+    expect(badge.textContent).toBe('95');
+  });
 });

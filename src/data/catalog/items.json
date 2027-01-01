@@ -89,19 +89,6 @@
       "wealth": 0,
       "influencePerUnit": 0
     },
-    "cold_egg": {
-      "id": "cold_egg",
-      "name": "Cooled Dormant Egg",
-      "description": "An un-nested clutch egg that went cold on bare cavern stone. Edible as somber emergency sustenance.",
-      "category": "food",
-      "size": 1,
-      "tags": ["food", "egg", "cold_egg"],
-      "materials": ["bones"],
-      "nutrition": 42,
-      "healInstant": 0,
-      "wealth": 0,
-      "influencePerUnit": 0
-    },
     "stone": {
       "id": "stone",
       "name": "Rough Stone",

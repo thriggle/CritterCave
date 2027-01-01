@@ -102,8 +102,7 @@ export const SMOKE_COUGH_THRESHOLD = 75;
 export const SMOKE_HEALTH_DRAIN_PER_TICK = 0.015; // Mild coughing HP drain when smoke >= 75
 
 // Phase 2: Egg Nest Incubation & Hatchling Maturation
-export const EGG_INCUBATION_TICKS = 600; // ~60s at 1x (0.5 Day)
-export const EGG_NEST_CAREGIVER_SPEED_BONUS = 0.35; // +35% faster when tended by a staffed worker
+export const EGG_INCUBATION_TICKS = 2400; // ~240s at 1x (2.0 Days when tended; 8.0 Days untended at 0.25x)
 export const EGG_EXPOSURE_HEAT_THRESHOLD = 30;
 export const EGG_EXPOSURE_LIGHT_THRESHOLD = 22;
 export const EGG_EXPOSURE_MATERIAL_THRESHOLD = 10;
@@ -128,7 +127,6 @@ export const GESTATION_DURATION_TICKS = 720; // ~0.6 in-game days
 export const POST_LAY_COOLDOWN_TICKS = 1800; // ~1.5 in-game days
 export const STARVATION_OOSORPTION_HUNGER_THRESHOLD = 8;
 export const STARVATION_OOSORPTION_HUNGER_RESTORE = 38;
-export const FLOOR_EGG_VIABLE_TICKS = 3600; // ~3 in-game days before cooling into cold_egg ration
 
 export const LINEAGE_IMPRINT_SINGLE_CHANCE = 0.25;
 export const LINEAGE_IMPRINT_MATCHING_PAIR_CHANCE = 0.45;

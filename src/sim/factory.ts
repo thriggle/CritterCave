@@ -3,7 +3,6 @@ import {
   DEFAULT_AUTO_FORAGE_THRESHOLD_DAYS,
   DEFAULT_MAX_NOTIONS,
   EMBER_JAR_BONUS_WOOD,
-  FLOOR_EGG_VIABLE_TICKS,
   GRUB_SPORES_BONUS_GRUBS,
   HATCHLING_START_SIZE,
   SHINY_TRINKETS_COPPER,
@@ -592,8 +591,8 @@ export function createCritterEntity(
 
 export interface CreateEggOptions {
   nestedSlotIndex?: number | null;
-  viableTicksRemaining?: number;
-  starterProtected?: boolean;
+  evenIncubationTicks?: number;
+  unevenIncubationTicks?: number;
   guaranteedSex?: CritterSex | null;
   lineageImprint?: EggLineageImprint | null;
   inheritedTraits?: Record<TraitKey, number> | null;
@@ -615,8 +614,8 @@ export function createEggEntity(
     nestedSlotIndex: options.nestedSlotIndex ?? null,
     targetNestChamberId: null,
     targetNestSlotIndex: null,
-    viableTicksRemaining: options.viableTicksRemaining ?? FLOOR_EGG_VIABLE_TICKS,
-    starterProtected: options.starterProtected ?? false,
+    evenIncubationTicks: options.evenIncubationTicks ?? 0,
+    unevenIncubationTicks: options.unevenIncubationTicks ?? 0,
     guaranteedSex: options.guaranteedSex ?? null,
     lineageImprint: options.lineageImprint ?? null,
     inheritedTraits: options.inheritedTraits ? { ...options.inheritedTraits } : null,
@@ -778,9 +777,8 @@ export function initializeDay1CaveState(
   state.critters[shaman.id] = shaman;
   const oppositeOfShaman: CritterSex = shaman.sex === 'male' ? 'female' : 'male';
 
-  // Mandatory starting egg (starterProtected + guaranteed opposite sex of Founding Shaman)
+  // Mandatory starting egg (guaranteed opposite sex of Founding Shaman)
   const firstEgg = createEggEntity(state, caveId, starterChamberId, {
-    starterProtected: true,
     guaranteedSex: oppositeOfShaman
   });
   state.eggs[firstEgg.id] = firstEgg;
@@ -807,8 +805,8 @@ export function initializeDay1CaveState(
   for (const item of options.collectedItems) {
     switch (item) {
       case 'extra_eggs': {
-        const e1 = createEggEntity(state, caveId, starterChamberId, { starterProtected: true });
-        const e2 = createEggEntity(state, caveId, starterChamberId, { starterProtected: true });
+        const e1 = createEggEntity(state, caveId, starterChamberId);
+        const e2 = createEggEntity(state, caveId, starterChamberId);
         state.eggs[e1.id] = e1;
         state.eggs[e2.id] = e2;
         break;

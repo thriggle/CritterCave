@@ -1,5 +1,6 @@
 import { AUTOSAVE_STORAGE_KEY, DEFAULT_MAX_NOTIONS, SAVE_VERSION } from '../data/constants';
 import { t } from '../data/strings';
+import { clampJobPriority, isJobPriorityKey } from '../sim/jobs';
 import { AppPhase, GameState, SaveFile } from '../types/state';
 
 export type SaveValidationResult =
@@ -151,6 +152,16 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
         }
       }
     }
+    if (cave.jobPriorities !== undefined) {
+      if (!isPlainObject(cave.jobPriorities)) {
+        return { ok: false, error: t('save.error.malformedJobPriorities', { caveId }) };
+      }
+      for (const value of Object.values(cave.jobPriorities)) {
+        if (!isFiniteNumber(value)) {
+          return { ok: false, error: t('save.error.malformedJobPriorities', { caveId }) };
+        }
+      }
+    }
   }
 
   for (const [critterId, critter] of Object.entries(state.critters)) {
@@ -193,6 +204,24 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     }
   }
 
+  for (const [eggId, egg] of Object.entries(state.eggs)) {
+    if (!isPlainObject(egg)) {
+      return { ok: false, error: t('save.error.malformedEgg', { eggId }) };
+    }
+    if (
+      egg.evenIncubationTicks !== undefined &&
+      (!isFiniteNumber(egg.evenIncubationTicks) || egg.evenIncubationTicks < 0)
+    ) {
+      return { ok: false, error: t('save.error.invalidEggTicks', { eggId }) };
+    }
+    if (
+      egg.unevenIncubationTicks !== undefined &&
+      (!isFiniteNumber(egg.unevenIncubationTicks) || egg.unevenIncubationTicks < 0)
+    ) {
+      return { ok: false, error: t('save.error.invalidEggTicks', { eggId }) };
+    }
+  }
+
   const cleanClone: SaveFile = JSON.parse(JSON.stringify(raw));
   if (!isPlainObject(cleanClone.state.raids)) {
     cleanClone.state.raids = {};
@@ -207,6 +236,19 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     if (typeof cave.revealedToOutsiders !== 'boolean') {
       cave.revealedToOutsiders = false;
     }
+    if (isPlainObject(cave.jobPriorities)) {
+      const cleaned: NonNullable<typeof cave.jobPriorities> = {};
+      for (const [key, val] of Object.entries(cave.jobPriorities)) {
+        if (isJobPriorityKey(key) && isFiniteNumber(val)) {
+          cleaned[key] = clampJobPriority(val);
+        }
+      }
+      if (Object.keys(cleaned).length > 0) {
+        cave.jobPriorities = cleaned;
+      } else {
+        delete cave.jobPriorities;
+      }
+    }
   }
   for (const critter of Object.values(cleanClone.state.critters)) {
     if (!Array.isArray(critter.notions)) {
@@ -218,6 +260,25 @@ export function validateSaveObject(raw: unknown): SaveValidationResult {
     if (typeof critter.birthTick !== 'number' || !Number.isFinite(critter.birthTick) || critter.birthTick < 0) {
       critter.birthTick = 0;
     }
+  }
+  for (const egg of Object.values(cleanClone.state.eggs)) {
+    if (
+      typeof egg.evenIncubationTicks !== 'number' ||
+      !Number.isFinite(egg.evenIncubationTicks) ||
+      egg.evenIncubationTicks < 0
+    ) {
+      egg.evenIncubationTicks = 0;
+    }
+    if (
+      typeof egg.unevenIncubationTicks !== 'number' ||
+      !Number.isFinite(egg.unevenIncubationTicks) ||
+      egg.unevenIncubationTicks < 0
+    ) {
+      egg.unevenIncubationTicks = 0;
+    }
+    const legacyEgg = egg as unknown as Record<string, unknown>;
+    delete legacyEgg.viableTicksRemaining;
+    delete legacyEgg.starterProtected;
   }
   return { ok: true, saveFile: cleanClone };
 }

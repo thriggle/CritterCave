@@ -33,6 +33,15 @@ function getNodeKey(node: Node): string | null {
   const audioVal = el.getAttribute('data-audio-val');
   if (audioVal !== null) return `${el.tagName}:audioval:${audioVal}`;
 
+  const prioritySlider = el.getAttribute('data-job-priority-slider');
+  if (prioritySlider !== null) return `${el.tagName}:jobprio-slider:${prioritySlider}`;
+
+  const priorityInput = el.getAttribute('data-job-priority-input');
+  if (priorityInput !== null) return `${el.tagName}:jobprio-input:${priorityInput}`;
+
+  const priorityVal = el.getAttribute('data-job-priority-val');
+  if (priorityVal !== null) return `${el.tagName}:jobprio-val:${priorityVal}`;
+
   return null;
 }
 

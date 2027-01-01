@@ -98,6 +98,39 @@ export type JobDuty =
   | 'study_heal'
   | 'defend';
 
+export type JobPriorityKey =
+  | 'self_awaken'
+  | 'farm_urgent'
+  | 'workshop_study'
+  | 'auto_forage'
+  | 'build_slot'
+  | 'receive_notion'
+  | 'dig_chamber'
+  | 'craft_slot'
+  | 'expand_chamber'
+  | 'workshop_heal'
+  | 'convey_notion'
+  | 'tend_grub_farm'
+  | 'workshop_apprentice'
+  | 'tend_egg_nest';
+
+export const ALL_JOB_PRIORITY_KEYS: JobPriorityKey[] = [
+  'self_awaken',
+  'farm_urgent',
+  'workshop_study',
+  'auto_forage',
+  'build_slot',
+  'receive_notion',
+  'dig_chamber',
+  'craft_slot',
+  'expand_chamber',
+  'workshop_heal',
+  'convey_notion',
+  'tend_grub_farm',
+  'workshop_apprentice',
+  'tend_egg_nest'
+];
+
 export const ALL_JOB_DUTIES: JobDuty[] = [
   'dig',
   'build_craft',
@@ -441,6 +474,7 @@ export interface Cave {
   shamanForageAutoPilot: boolean;
   autoForageThresholdDays: number; // 0 = disabled, e.g. 1.25 = auto-forage below 1.25 days of food
   foodReserveDays: number; // Derived remaining days of edible food at current colony burn
+  jobPriorities?: Partial<Record<JobPriorityKey, number>>; // Optional player overrides (1-150)
   breedingEnabled: boolean;
   revealedToOutsiders?: boolean;
   lastRaidCheckDay?: number;
@@ -514,6 +548,8 @@ export interface CritterEquipment {
   offHand: ItemId | null;
 }
 
+export type IncubationQuality = 'runt' | 'normal' | 'robust';
+
 export interface EggExposure {
   heatTicks: number;
   lightTicks: number;
@@ -552,6 +588,9 @@ export interface Critter {
   parentNames: [string, string] | null;
   imprintedArchetype?: EggLineageImprint['archetype'] | null;
   geneticSizeOffset?: number;
+  incubationQuality?: IncubationQuality;
+  incubationSizeOffset?: number;
+  incubationTraitDeltas?: Partial<Record<TraitKey, number>>;
   isFoundingShaman: boolean;
   apprenticeshipProgress: number; // 0-100
   notions: CritterNotion[];
@@ -601,8 +640,8 @@ export interface Egg {
   nestedSlotIndex: number | null; // null = loose on chamber floor; 0..2 = nestled in an egg_nest slot
   targetNestChamberId?: string | null;
   targetNestSlotIndex?: number | null;
-  viableTicksRemaining: number; // Cools into cold_egg ration when hitting 0 on bare floor
-  starterProtected: boolean; // Protects Day 1 starter clutch until cave's first egg_nest is built
+  evenIncubationTicks: number; // Ticks spent actively tended in an Egg Nest (1.0x speed)
+  unevenIncubationTicks: number; // Ticks spent untended on floor or in an untended nest (0.25x speed)
   guaranteedSex?: CritterSex | null; // Day 1 soft-lock protection on mandatory starter egg
   lineageImprint: EggLineageImprint | null;
   inheritedTraits: Record<TraitKey, number> | null;
@@ -643,6 +682,7 @@ export interface ProgressionState {
       progress: number;
       requiredProgress: number;
       assignedShamanId: string | null;
+      originalNotion?: CritterNotion;
     }
   >;
   facts: string[];

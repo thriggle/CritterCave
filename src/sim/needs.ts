@@ -253,18 +253,6 @@ function eatOnePersonalRation(state: GameState, cave: Cave, critter: Critter): v
   }
   applyItemFoodBuff(state, critter, foodId);
 
-  // Morbid reflection memory when eating a cooled dormant clutch egg
-  if (foodId === 'cold_egg') {
-    recordWitnessedEvent(
-      state,
-      critter,
-      'nursing',
-      'ate_cold_egg',
-      t('sim.needs.witnessColdEgg')
-    );
-    trySparkNotionFromObservation(state, critter, 'ate_cold_egg');
-  }
-
   // Stage 2 Development: record consumed food & material tags onto hatchling dietExposure
   if (critter.role === 'hatchling' && def) {
     const uniqueTags = new Set<string>([...def.tags, ...def.materials]);
@@ -1244,7 +1232,10 @@ function stepAssignedChamberWork(
 
   if (slot.component === 'egg_nest') {
     const eggsHere = Object.values(state.eggs).filter(
-      (e) => e.caveId === cave.id && e.chamberId === chamber.id
+      (e) =>
+        e.caveId === cave.id &&
+        e.chamberId === chamber.id &&
+        e.nestedSlotIndex === slot.index
     );
     if (eggsHere.length === 0) {
       slot.workProgress = 0;

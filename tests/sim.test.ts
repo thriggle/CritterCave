@@ -13,8 +13,17 @@ import { t } from '../src/data/strings';
 import { stepSimulationMany } from '../src/sim/engine';
 import { moveCritterToward } from '../src/sim/needs';
 import { getChamberSmokeWorkMultiplier, stepCaveEnvironment } from '../src/sim/environment';
-import { createEggEntity, createTitleGameState, sparkNotionIfMissing } from '../src/sim/factory';
-import { moveEggToChamber, toggleEggNestAutoGather } from '../src/sim/incubation';
+import {
+  createCritterEntity,
+  createEggEntity,
+  createTitleGameState,
+  sparkNotionIfMissing
+} from '../src/sim/factory';
+import {
+  moveEggToChamber,
+  stepEggIncubation,
+  toggleEggNestAutoGather
+} from '../src/sim/incubation';
 import {
   fertilizeCritterPair,
   layFertilizedEggOnFloor,
@@ -31,9 +40,14 @@ import {
   buildCaveJobBoard,
   calculateCaveFoodReserve,
   cleanupStaleNotionTransfers,
+  countModifiedJobPriorities,
+  DEFAULT_JOB_PRIORITIES,
+  getCaveJobPriority,
   getShamanContemplationCandidates,
+  resetCaveJobPriority,
   selectShamanContemplationNotion,
   setCaveAutoForageThreshold,
+  setCaveJobPriority,
   stepJobBoardAssignments,
   toggleCritterJobDuty
 } from '../src/sim/jobs';
@@ -56,7 +70,10 @@ import {
   computeFlawedImaginationChance,
   dismissShamanNotion,
   isNotionAvailableToSpark,
+  advanceWorkshopWork,
+  cancelActiveIdea,
   promoteNotionToIdea,
+  reorderActiveIdea,
   sparkNotionForCritter,
   startTabletDecoding,
   stepCritterReflection,
@@ -717,7 +734,15 @@ describe('Phase 1.5 Data Model Alignment: Gear, Derived Stealth, Healing, Filter
       const egg = Object.values(state.eggs)[0];
       expect(moveEggToChamber(state, egg.id, eggNest.id).ok).toBe(true);
       expect(moveEggToChamber(state, egg.id, 'nonexistent').ok).toBe(false);
-      stepSimulationMany(state, 700);
+      stepCaveEnvironment(state.caves[state.activeCaveId]);
+      const caregiver = Object.values(state.critters).find((c) => c.needs.health > 0)!;
+      caregiver.location.chamberId = eggNest.id;
+      caregiver.location.movingToChamberId = null;
+      caregiver.activity = 'working';
+      caregiver.assignment = { mode: 'chamber', targetId: eggNest.id, slotIndex: 0, pinned: true };
+      for (let i = 0; i < 2450 && Object.keys(state.eggs).length > 0; i++) {
+        stepEggIncubation(state);
+      }
       expect(Object.keys(state.eggs).length).toBe(0);
       const hatchling = Object.values(state.critters).find((c) => c.role === 'hatchling');
       expect(hatchling).toBeDefined();
@@ -990,7 +1015,8 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     expect(shaman.isFoundingShaman).toBe(true);
     expect(worker.sex).not.toBe(shaman.sex);
     expect(firstEgg.guaranteedSex).toBe(worker.sex);
-    expect(firstEgg.starterProtected).toBe(true);
+    expect(firstEgg.evenIncubationTicks).toBe(0);
+    expect(firstEgg.unevenIncubationTicks).toBe(0);
   });
 
   it('pauses sequential hermaphroditism while fertilized, supports starvation egg resorption, and shifts sex afterward', () => {
@@ -1040,7 +1066,7 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     expect(female.sex).toBe('male');
   });
 
-  it('physically hauls laid floor eggs into Auto-Gather Egg Nests and cools neglected floor eggs into edible cold_egg rations', () => {
+  it('physically hauls laid floor eggs into Auto-Gather Egg Nests and slowly incubates neglected floor eggs without cooling', () => {
     const start = startQuickStartDay1(createTitleGameState(9503), ['trapped_critter']);
     expect(start.ok).toBe(true);
     if (!start.ok) return;
@@ -1055,7 +1081,7 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     // Build an Egg Nest chamber
     const nestChamber = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['egg_nest']);
 
-    // Disable Auto-Gather first and lay a short-viability floor egg to verify cooling into cold_egg
+    // Disable Auto-Gather first and verify floor egg does NOT cool away and advances slowly (0.25x)
     toggleEggNestAutoGather(state, nestChamber.id, 0);
     expect(fertilizeCritterPair(state, female, male)).toBe(true);
     const laidEgg = layFertilizedEggOnFloor(state, cave, female)!;
@@ -1063,28 +1089,20 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     expect(laidEgg.nestedSlotIndex).toBeNull();
     expect(laidEgg.parentNames).toEqual([female.name, male.name]);
 
-    // Remove starter egg so we focus purely on laidEgg cooling
+    // Remove starter egg so we focus purely on laidEgg
     for (const eid of Object.keys(state.eggs)) {
       if (eid !== laidEgg.id) delete state.eggs[eid];
     }
-    laidEgg.viableTicksRemaining = 15;
-    stepSimulationMany(state, 40);
-    expect(state.eggs[laidEgg.id]).toBeUndefined();
-    expect(getItemCount(cave.stockpiles, 'cold_egg')).toBe(1);
-
-    // Eating cold_egg records a morbid ate_cold_egg memory
-    delete cave.chambers['chamber_starter'].slots[0].stored.grubs;
-    female.carriedRations = ['cold_egg'];
-    female.needs.hunger = 25;
-    stepSimulationMany(state, 5);
-    expect(female.witnessedEvents.some((ev) => ev.tag === 'ate_cold_egg')).toBe(true);
+    stepSimulationMany(state, 400);
+    expect(state.eggs[laidEgg.id]).toBeDefined();
+    expect(laidEgg.unevenIncubationTicks).toBeGreaterThan(0);
+    expect(laidEgg.evenIncubationTicks).toBe(0);
+    expect(laidEgg.progress).toBeCloseTo((400 * 0.25 * 100) / 2400, 1);
 
     // Re-enable Auto-Gather: idle sweepers physically pick up and nestle a newly laid floor egg!
     addItemCount(cave.chambers['chamber_starter'].slots[0].stored, 'grubs', 30);
     toggleEggNestAutoGather(state, nestChamber.id, 0);
-    const secondEgg = createEggEntity(state, cave.id, 'chamber_starter', {
-      starterProtected: false
-    });
+    const secondEgg = createEggEntity(state, cave.id, 'chamber_starter');
     state.eggs[secondEgg.id] = secondEgg;
     stepSimulationMany(state, 140);
     expect(secondEgg.chamberId).toBe(nestChamber.id);
@@ -1096,6 +1114,139 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     state.progression.facts.push('brood_discipline');
     expect(toggleCaveBreeding(state).ok).toBe(true);
     expect(cave.breedingEnabled).toBe(false);
+  });
+
+  it('tracks per-slot even vs uneven incubation ticks, scales exposure at 0.25x, and applies non-heritable hatchling tiers', () => {
+    const start = startQuickStartDay1(createTitleGameState(9510), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    for (const eid of Object.keys(state.eggs)) delete state.eggs[eid];
+
+    // Large chamber with 2 built Egg Nest slots + warm lit Fire Pit (heat >= 30)
+    const nursery = makeBuiltChamber(state, 'chamber_starter', { x: 460, y: 315 }, [
+      'egg_nest',
+      'egg_nest',
+      'fire_pit'
+    ]);
+    nursery.slots[2].fuelBuffer = 5000;
+    stepCaveEnvironment(cave);
+    expect(nursery.env.heat).toBeGreaterThanOrEqual(30);
+
+    const tendedEgg = createEggEntity(state, cave.id, nursery.id, {
+      nestedSlotIndex: 0,
+      inheritedTraits: { imagination: 5, awareness: 5, selfReflection: 5, rationality: 5, bravery: 5 }
+    });
+    const untendedNestEgg = createEggEntity(state, cave.id, nursery.id, {
+      nestedSlotIndex: 1,
+      inheritedTraits: { imagination: 5, awareness: 5, selfReflection: 5, rationality: 5, bravery: 5 }
+    });
+    const floorEgg = createEggEntity(state, cave.id, 'chamber_starter', {
+      nestedSlotIndex: null,
+      inheritedTraits: { imagination: 5, awareness: 5, selfReflection: 5, rationality: 5, bravery: 5 }
+    });
+    const mixedEgg = createEggEntity(state, cave.id, nursery.id, {
+      nestedSlotIndex: 0,
+      inheritedTraits: { imagination: 5, awareness: 5, selfReflection: 5, rationality: 5, bravery: 5 }
+    });
+    // Pre-seed mixed egg so 1200 even + 4800 uneven ticks -> progress-weighted ratio = 50% (Normal)
+    mixedEgg.evenIncubationTicks = 1199;
+    mixedEgg.unevenIncubationTicks = 4800;
+    mixedEgg.progress = 99.99;
+
+    state.eggs[tendedEgg.id] = tendedEgg;
+    state.eggs[untendedNestEgg.id] = untendedNestEgg;
+    state.eggs[floorEgg.id] = floorEgg;
+    state.eggs[mixedEgg.id] = mixedEgg;
+
+    // Assign caregiver strictly to slot 0
+    const caregiver = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    caregiver.location.chamberId = nursery.id;
+    caregiver.location.movingToChamberId = null;
+    caregiver.activity = 'working';
+    caregiver.assignment = { mode: 'chamber', targetId: nursery.id, slotIndex: 0, pinned: true };
+
+    // 1 tick verifies per-slot scoping & 0.25x untended speed/exposure
+    stepEggIncubation(state);
+    expect(tendedEgg.evenIncubationTicks).toBe(1);
+    expect(tendedEgg.unevenIncubationTicks).toBe(0);
+    expect(tendedEgg.exposure.heatTicks).toBeCloseTo(1, 5);
+
+    // Slot 1 must NOT receive tending from slot 0's caregiver!
+    expect(untendedNestEgg.evenIncubationTicks).toBe(0);
+    expect(untendedNestEgg.unevenIncubationTicks).toBe(1);
+    expect(untendedNestEgg.exposure.heatTicks).toBeCloseTo(0.25, 5);
+
+    // Floor egg advances at 0.25x with uneven ticks
+    expect(floorEgg.evenIncubationTicks).toBe(0);
+    expect(floorEgg.unevenIncubationTicks).toBe(1);
+    expect(floorEgg.progress).toBeCloseTo(tendedEgg.progress * 0.25, 5);
+
+    // Mixed egg hatched as Normal (50% progress-weighted evenness)
+    const normalHatchling = Object.values(state.critters).find(
+      (c) => c.role === 'hatchling' && c.incubationQuality === 'normal'
+    )!;
+    expect(normalHatchling).toBeDefined();
+    expect(normalHatchling.incubationSizeOffset).toBe(0);
+    expect(normalHatchling.size).toBe(0.55);
+    expect(normalHatchling.incubationTraitDeltas).toBeUndefined();
+
+    // Run until tendedEgg hatches (at 2400 ticks total)
+    for (let i = 0; i < 2450 && state.eggs[tendedEgg.id]; i++) {
+      stepEggIncubation(state);
+    }
+    expect(state.eggs[tendedEgg.id]).toBeUndefined();
+    const robustHatchling = Object.values(state.critters).find(
+      (c) => c.role === 'hatchling' && c.incubationQuality === 'robust'
+    )!;
+    expect(robustHatchling).toBeDefined();
+    expect(robustHatchling.incubationSizeOffset).toBe(0.1);
+    expect(robustHatchling.geneticSizeOffset).toBe(0);
+    expect(robustHatchling.size).toBe(0.65);
+    const robustDeltas = Object.entries(robustHatchling.incubationTraitDeltas ?? {});
+    expect(robustDeltas.length).toBe(2);
+    for (const [traitKey, delta] of robustDeltas) {
+      expect(delta).toBe(1);
+      // Heritable innate trait stays pure (5); effective trait applies +1 -> 6
+      expect(robustHatchling.traits[traitKey as keyof typeof robustHatchling.traits]).toBe(5);
+      expect(
+        getEffectiveTrait(robustHatchling, traitKey as keyof typeof robustHatchling.traits, cave)
+      ).toBe(6);
+    }
+
+    // Run until floorEgg hatches as Sickly/Runt (~9600 ticks total)
+    for (let i = 0; i < 7500 && state.eggs[floorEgg.id]; i++) {
+      stepEggIncubation(state);
+    }
+    expect(state.eggs[floorEgg.id]).toBeUndefined();
+    const runtHatchling = Object.values(state.critters).find(
+      (c) => c.role === 'hatchling' && c.incubationQuality === 'runt'
+    )!;
+    expect(runtHatchling).toBeDefined();
+    expect(runtHatchling.incubationSizeOffset).toBe(-0.1);
+    expect(runtHatchling.geneticSizeOffset).toBe(0);
+    expect(runtHatchling.size).toBe(0.45);
+    const runtDeltas = Object.entries(runtHatchling.incubationTraitDeltas ?? {});
+    expect(runtDeltas.length).toBe(2);
+    for (const [traitKey, delta] of runtDeltas) {
+      expect(delta).toBe(-1);
+      expect(runtHatchling.traits[traitKey as keyof typeof runtHatchling.traits]).toBe(5);
+      expect(
+        getEffectiveTrait(runtHatchling, traitKey as keyof typeof runtHatchling.traits, cave)
+      ).toBe(4);
+    }
+
+    // Maturation retains permanent non-heritable incubationSizeOffset
+    robustHatchling.growthProgress = 99.9;
+    runtHatchling.growthProgress = 99.9;
+    stepSimulationMany(state, 5);
+    expect(robustHatchling.role).toBe('worker');
+    expect(runtHatchling.role).toBe('worker');
+    expect(robustHatchling.size).toBeGreaterThan(runtHatchling.size);
+    expect(robustHatchling.geneticSizeOffset).toBe(0);
+    expect(runtHatchling.geneticSizeOffset).toBe(0);
   });
 
   it('skips Stage-1 nest requirements on Lineage-Imprinted eggs while preserving Stage-2 diet evolution and inherited traits', () => {
@@ -1127,7 +1278,15 @@ describe('Phase 2.5: 12-Domain Alignment, Sequential Hermaphroditism, Breeding, 
     });
     state.eggs[imprintedEgg.id] = imprintedEgg;
 
-    stepSimulationMany(state, 640);
+    const caregiver = Object.values(state.critters).find((c) => c.needs.health > 0)!;
+    caregiver.location.chamberId = coldNest.id;
+    caregiver.location.movingToChamberId = null;
+    caregiver.activity = 'working';
+    caregiver.assignment = { mode: 'chamber', targetId: coldNest.id, slotIndex: 0, pinned: true };
+    stepCaveEnvironment(cave);
+    for (let i = 0; i < 2450 && Object.keys(state.eggs).length > 0; i++) {
+      stepEggIncubation(state);
+    }
     const hatchling = Object.values(state.critters).find((c) => c.role === 'hatchling')!;
     expect(hatchling).toBeDefined();
     expect(hatchling.archetype).toBe('ember'); // Skipped heat threshold via Lineage Imprint!
@@ -2068,5 +2227,162 @@ describe('Ration Fetching & Tunnel Movement', () => {
     expect(critterB.starvingAlerted).toBe(false);
     expect(critterB.activity).not.toBe('fetching_rations');
     expect(critterB.location.chamberId).toBe(starter.id);
+  });
+
+  it('gates custom job priorities behind job_prioritization Fact and re-orders live Job Board assignments', () => {
+    const start = startQuickStartDay1(createTitleGameState(9912), ['trapped_critter']);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const worker = Object.values(state.critters).find((c) => c.role === 'worker')!;
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+
+    // Gated before unlocking Fact
+    expect(setCaveJobPriority(state, 'tend_egg_nest', 120).ok).toBe(false);
+    expect(resetCaveJobPriority(state).ok).toBe(false);
+
+    // Unlock Fact -> clamp, modify, reset one, reset all
+    state.progression.facts.push('job_prioritization');
+    expect(setCaveJobPriority(state, 'tend_egg_nest', 999)).toEqual({ ok: true, value: 150 });
+    expect(setCaveJobPriority(state, 'dig_chamber', -5)).toEqual({ ok: true, value: 1 });
+    expect(countModifiedJobPriorities(cave)).toBe(2);
+    expect(resetCaveJobPriority(state, 'dig_chamber').ok).toBe(true);
+    expect(getCaveJobPriority(cave, 'dig_chamber')).toBe(DEFAULT_JOB_PRIORITIES.dig_chamber);
+    expect(countModifiedJobPriorities(cave)).toBe(1);
+    expect(setCaveJobPriority(state, 'tend_egg_nest', DEFAULT_JOB_PRIORITIES.tend_egg_nest).ok).toBe(
+      true
+    );
+    expect(cave.jobPriorities).toBeUndefined();
+
+    // Live Job Board reordering: raising tend_egg_nest above dig_chamber prioritizes egg tending!
+    const nestChamber = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['egg_nest']);
+    const digPlan = planFreeformChamberDig(state, 'chamber_starter', { x: 350, y: 425 }, 'small');
+    expect(digPlan.ok).toBe(true);
+    if (!digPlan.ok) return;
+
+    const egg = Object.values(state.eggs)[0];
+    egg.chamberId = nestChamber.id;
+    egg.nestedSlotIndex = 0;
+
+    // Default order: dig_chamber (84) > tend_egg_nest (64)
+    const defaultBoard = buildCaveJobBoard(state, cave);
+    const defaultDigIdx = defaultBoard.findIndex((j) => j.kind === 'dig_chamber');
+    const defaultNestIdx = defaultBoard.findIndex((j) => j.kind === 'tend_egg_nest');
+    expect(defaultDigIdx).toBeGreaterThan(-1);
+    expect(defaultNestIdx).toBeGreaterThan(defaultDigIdx);
+
+    // Override tend_egg_nest to 110 -> moves ahead of dig_chamber and claims idle worker first
+    expect(setCaveJobPriority(state, 'tend_egg_nest', 110).ok).toBe(true);
+    const customBoard = buildCaveJobBoard(state, cave);
+    expect(customBoard[0].kind).toBe('tend_egg_nest');
+    expect(customBoard[0].basePriority).toBe(110);
+
+    // Busy shaman so only worker polls the board
+    shaman.assignment = { mode: 'chamber', targetId: digPlan.chamberId, slotIndex: null, pinned: true };
+    worker.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
+    worker.activity = 'idle';
+    worker.needs.hunger = 95;
+    worker.needs.energy = 95;
+    stepJobBoardAssignments(state);
+    expect(worker.assignment.targetId).toBe(nestChamber.id);
+    expect(worker.assignment.slotIndex).toBe(0);
+  });
+
+  it('cancels unstarted ideas back to a Shaman, blocks canceling once progress exists, and reorders while retaining progress', () => {
+    const start = startQuickStartDay1(createTitleGameState(8877), []);
+    expect(start.ok).toBe(true);
+    if (!start.ok) return;
+
+    const state = start.state;
+    const cave = state.caves[state.activeCaveId];
+    const shaman = Object.values(state.critters).find((c) => c.role === 'shaman')!;
+    const ws = makeBuiltChamber(state, 'chamber_starter', { x: 455, y: 315 }, ['shaman_workshop']);
+    const wsSlot = ws.slots[0];
+
+    shaman.notions = [];
+    shaman.maxNotions = 3;
+    expect(sparkNotionForCritter(state, shaman, 'grub_farm', 'reflection')).toBe(true);
+    expect(sparkNotionForCritter(state, shaman, 'egg_nest', 'observation')).toBe(true);
+
+    const p1 = promoteNotionToIdea(state, shaman.id, 'grub_farm');
+    const p2 = promoteNotionToIdea(state, shaman.id, 'egg_nest');
+    expect(p1.ok && p2.ok).toBe(true);
+    if (!p1.ok || !p2.ok) return;
+
+    // Boundary reorders are safe no-ops; swapping updates Object.keys order
+    expect(reorderActiveIdea(state, p1.ideaId, 'up').ok).toBe(true);
+    expect(Object.keys(state.progression.activeIdeas)).toEqual([p1.ideaId, p2.ideaId]);
+    expect(reorderActiveIdea(state, p2.ideaId, 'up').ok).toBe(true);
+    expect(Object.keys(state.progression.activeIdeas)).toEqual([p2.ideaId, p1.ideaId]);
+
+    // Advance top idea (egg_nest) slightly -> cannot cancel once it has any progress
+    expect(advanceWorkshopWork(state, shaman, wsSlot, 1)).toBe(true);
+    const eggProgress = state.progression.activeIdeas[p2.ideaId].progress;
+    expect(eggProgress).toBeGreaterThan(0);
+    expect(cancelActiveIdea(state, p2.ideaId).ok).toBe(false);
+    expect(state.progression.activeIdeas[p2.ideaId]).toBeDefined();
+
+    // Shift egg_nest below grub_farm -> retains accumulated progress, and workshop switches to grub_farm
+    expect(reorderActiveIdea(state, p2.ideaId, 'down').ok).toBe(true);
+    expect(Object.keys(state.progression.activeIdeas)).toEqual([p1.ideaId, p2.ideaId]);
+    expect(state.progression.activeIdeas[p2.ideaId].progress).toBe(eggProgress);
+
+    // Even if promoted by a different shaman, the workshop follows the new queue leader
+    state.progression.activeIdeas[p1.ideaId].assignedShamanId = 'other_shaman';
+    expect(advanceWorkshopWork(state, shaman, wsSlot, 1)).toBe(true);
+    expect(state.progression.activeIdeas[p1.ideaId].progress).toBeGreaterThan(0);
+    expect(state.progression.activeIdeas[p2.ideaId].progress).toBe(eggProgress);
+
+    // Unstarted idea can be cancelled back with original metadata; full slots block cancel unless another shaman has room
+    expect(sparkNotionForCritter(state, shaman, 'fire_pit', 'imagination')).toBe(true);
+    const p3 = promoteNotionToIdea(state, shaman.id, 'fire_pit');
+    expect(p3.ok).toBe(true);
+    if (!p3.ok) return;
+
+    // Fill shaman's contemplation slots -> cancel blocked
+    shaman.notions = [
+      { id: 'n_fill_1', defId: 'ladders', discoveredTick: 0 },
+      { id: 'n_fill_2', defId: 'pit_traps', discoveredTick: 0 },
+      { id: 'n_fill_3', defId: 'clayworks', discoveredTick: 0 }
+    ];
+    expect(cancelActiveIdea(state, p3.ideaId).ok).toBe(false);
+
+    // Second living shaman with an open slot receives the cancelled notion as fallback
+    const secondShaman = createCritterEntity(state, {
+      caveId: cave.id,
+      chamberId: ws.id,
+      name: 'BackupShaman',
+      role: 'shaman'
+    });
+    secondShaman.notions = [];
+    secondShaman.maxNotions = 3;
+    state.critters[secondShaman.id] = secondShaman;
+
+    const cancelledFallback = cancelActiveIdea(state, p3.ideaId);
+    expect(cancelledFallback).toEqual({
+      ok: true,
+      defId: 'fire_pit',
+      restoredToShamanId: secondShaman.id
+    });
+    expect(state.progression.activeIdeas[p3.ideaId]).toBeUndefined();
+    expect(secondShaman.notions.some((n) => n.defId === 'fire_pit')).toBe(true);
+
+    // Restore original metadata check directly on primary shaman when slots are open
+    shaman.notions = [];
+    delete state.critters[secondShaman.id];
+    expect(sparkNotionForCritter(state, shaman, 'treasure_horde', 'reflection')).toBe(true);
+    const origTreasure = { ...shaman.notions[0] };
+    const p4 = promoteNotionToIdea(state, shaman.id, origTreasure.id);
+    expect(p4.ok).toBe(true);
+    if (!p4.ok) return;
+    const cancelPrimary = cancelActiveIdea(state, p4.ideaId);
+    expect(cancelPrimary).toEqual({
+      ok: true,
+      defId: 'treasure_horde',
+      restoredToShamanId: shaman.id
+    });
+    expect(shaman.notions).toEqual([origTreasure]);
   });
 });

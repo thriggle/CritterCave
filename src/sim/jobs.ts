@@ -12,6 +12,7 @@ import { NOTION_CATALOG } from '../data/progression';
 import { t } from '../data/strings';
 import {
   ALL_JOB_DUTIES,
+  ALL_JOB_PRIORITY_KEYS,
   Cave,
   ChamberSlot,
   CognitiveDomain,
@@ -20,6 +21,7 @@ import {
   ForageCategoryTag,
   GameState,
   JobDuty,
+  JobPriorityKey,
   NotionTransfer
 } from '../types/state';
 import { addLog } from './factory';
@@ -114,6 +116,275 @@ export function toggleCritterJobDuty(
     assignCritterToTarget(state, critter.id, 'idle');
   }
   return true;
+}
+
+export const JOB_PRIORITY_MIN = 1;
+export const JOB_PRIORITY_MAX = 150;
+export const JOB_PRIORITY_STEP = 5;
+
+export const DEFAULT_JOB_PRIORITIES: Record<JobPriorityKey, number> = {
+  self_awaken: 95,
+  farm_urgent: 92,
+  workshop_study: 90,
+  auto_forage: 88,
+  build_slot: 86,
+  receive_notion: 85,
+  dig_chamber: 84,
+  craft_slot: 82,
+  expand_chamber: 80,
+  workshop_heal: 78,
+  convey_notion: 76,
+  tend_grub_farm: 74,
+  workshop_apprentice: 68,
+  tend_egg_nest: 64
+};
+
+export interface JobPriorityMeta {
+  duty: JobDuty;
+  icon: string;
+  label: string;
+  hint: string;
+}
+
+export const JOB_PRIORITY_META: Record<JobPriorityKey, JobPriorityMeta> = {
+  self_awaken: {
+    duty: 'study_heal',
+    icon: '🔥',
+    get label() {
+      return t('job.priority.self_awaken.label');
+    },
+    get hint() {
+      return t('job.priority.self_awaken.hint');
+    }
+  },
+  farm_urgent: {
+    duty: 'farm',
+    icon: '🍄',
+    get label() {
+      return t('job.priority.farm_urgent.label');
+    },
+    get hint() {
+      return t('job.priority.farm_urgent.hint');
+    }
+  },
+  workshop_study: {
+    duty: 'study_heal',
+    icon: '🧠',
+    get label() {
+      return t('job.priority.workshop_study.label');
+    },
+    get hint() {
+      return t('job.priority.workshop_study.hint');
+    }
+  },
+  auto_forage: {
+    duty: 'forage',
+    icon: '🌿',
+    get label() {
+      return t('job.priority.auto_forage.label');
+    },
+    get hint() {
+      return t('job.priority.auto_forage.hint');
+    }
+  },
+  build_slot: {
+    duty: 'build_craft',
+    icon: '🔨',
+    get label() {
+      return t('job.priority.build_slot.label');
+    },
+    get hint() {
+      return t('job.priority.build_slot.hint');
+    }
+  },
+  receive_notion: {
+    duty: 'study_heal',
+    icon: '💭',
+    get label() {
+      return t('job.priority.receive_notion.label');
+    },
+    get hint() {
+      return t('job.priority.receive_notion.hint');
+    }
+  },
+  dig_chamber: {
+    duty: 'dig',
+    icon: '⛏',
+    get label() {
+      return t('job.priority.dig_chamber.label');
+    },
+    get hint() {
+      return t('job.priority.dig_chamber.hint');
+    }
+  },
+  craft_slot: {
+    duty: 'build_craft',
+    icon: '⚒',
+    get label() {
+      return t('job.priority.craft_slot.label');
+    },
+    get hint() {
+      return t('job.priority.craft_slot.hint');
+    }
+  },
+  expand_chamber: {
+    duty: 'dig',
+    icon: '⬆',
+    get label() {
+      return t('job.priority.expand_chamber.label');
+    },
+    get hint() {
+      return t('job.priority.expand_chamber.hint');
+    }
+  },
+  workshop_heal: {
+    duty: 'study_heal',
+    icon: '🩹',
+    get label() {
+      return t('job.priority.workshop_heal.label');
+    },
+    get hint() {
+      return t('job.priority.workshop_heal.hint');
+    }
+  },
+  convey_notion: {
+    duty: 'study_heal',
+    icon: '🗣',
+    get label() {
+      return t('job.priority.convey_notion.label');
+    },
+    get hint() {
+      return t('job.priority.convey_notion.hint');
+    }
+  },
+  tend_grub_farm: {
+    duty: 'farm',
+    icon: '🍄',
+    get label() {
+      return t('job.priority.tend_grub_farm.label');
+    },
+    get hint() {
+      return t('job.priority.tend_grub_farm.hint');
+    }
+  },
+  workshop_apprentice: {
+    duty: 'study_heal',
+    icon: '📖',
+    get label() {
+      return t('job.priority.workshop_apprentice.label');
+    },
+    get hint() {
+      return t('job.priority.workshop_apprentice.hint');
+    }
+  },
+  tend_egg_nest: {
+    duty: 'haul_tend',
+    icon: '🥚',
+    get label() {
+      return t('job.priority.tend_egg_nest.label');
+    },
+    get hint() {
+      return t('job.priority.tend_egg_nest.hint');
+    }
+  }
+};
+
+export function isJobPriorityKey(value: string | undefined): value is JobPriorityKey {
+  return value !== undefined && ALL_JOB_PRIORITY_KEYS.includes(value as JobPriorityKey);
+}
+
+export function clampJobPriority(value: number): number {
+  if (!Number.isFinite(value)) return JOB_PRIORITY_MIN;
+  return Math.max(JOB_PRIORITY_MIN, Math.min(JOB_PRIORITY_MAX, Math.round(value)));
+}
+
+export function getCaveJobPriority(
+  cave: Cave | undefined | null,
+  key: JobPriorityKey
+): number {
+  const override = cave?.jobPriorities?.[key];
+  if (typeof override === 'number' && Number.isFinite(override)) {
+    return clampJobPriority(override);
+  }
+  return DEFAULT_JOB_PRIORITIES[key];
+}
+
+export function countModifiedJobPriorities(cave: Cave | undefined | null): number {
+  let count = 0;
+  for (const key of ALL_JOB_PRIORITY_KEYS) {
+    if (getCaveJobPriority(cave, key) !== DEFAULT_JOB_PRIORITIES[key]) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function setCaveJobPriority(
+  state: GameState,
+  key: JobPriorityKey,
+  value: number
+): { ok: true; value: number } | { ok: false; error: string } {
+  if (!state.progression.facts.includes('job_prioritization')) {
+    return { ok: false, error: t('sim.jobs.errorPriorityFactRequired') };
+  }
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) {
+    return { ok: false, error: t('sim.common.caveNotFound') };
+  }
+  if (!isJobPriorityKey(key)) {
+    return { ok: false, error: t('sim.jobs.errorInvalidPriorityKey') };
+  }
+  if (!Number.isFinite(value)) {
+    return {
+      ok: false,
+      error: t('sim.jobs.errorInvalidPriorityValue', {
+        min: JOB_PRIORITY_MIN,
+        max: JOB_PRIORITY_MAX
+      })
+    };
+  }
+  const clamped = clampJobPriority(value);
+  if (clamped === DEFAULT_JOB_PRIORITIES[key]) {
+    if (cave.jobPriorities) {
+      delete cave.jobPriorities[key];
+      if (Object.keys(cave.jobPriorities).length === 0) {
+        delete cave.jobPriorities;
+      }
+    }
+  } else {
+    if (!cave.jobPriorities) {
+      cave.jobPriorities = {};
+    }
+    cave.jobPriorities[key] = clamped;
+  }
+  return { ok: true, value: clamped };
+}
+
+export function resetCaveJobPriority(
+  state: GameState,
+  key?: JobPriorityKey
+): { ok: true } | { ok: false; error: string } {
+  if (!state.progression.facts.includes('job_prioritization')) {
+    return { ok: false, error: t('sim.jobs.errorPriorityFactRequired') };
+  }
+  const cave = state.caves[state.activeCaveId];
+  if (!cave) {
+    return { ok: false, error: t('sim.common.caveNotFound') };
+  }
+  if (key !== undefined) {
+    if (!isJobPriorityKey(key)) {
+      return { ok: false, error: t('sim.jobs.errorInvalidPriorityKey') };
+    }
+    if (cave.jobPriorities) {
+      delete cave.jobPriorities[key];
+      if (Object.keys(cave.jobPriorities).length === 0) {
+        delete cave.jobPriorities;
+      }
+    }
+  } else {
+    delete cave.jobPriorities;
+  }
+  return { ok: true };
 }
 
 export function setCaveAutoForageThreshold(
@@ -294,7 +565,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
         domain: 'herbology',
         chamberId: 'SURFACE',
         slotIndex: null,
-        basePriority: 88 + urgencyBoost,
+        basePriority: getCaveJobPriority(cave, 'auto_forage') + urgencyBoost,
         openSeats: openForageSeats
       });
     }
@@ -318,7 +589,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           domain: 'earth',
           chamberId: ch.id,
           slotIndex: null,
-          basePriority: 84,
+          basePriority: getCaveJobPriority(cave, 'dig_chamber'),
           openSeats
         });
       }
@@ -337,7 +608,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           domain: 'earth',
           chamberId: ch.id,
           slotIndex: null,
-          basePriority: 80,
+          basePriority: getCaveJobPriority(cave, 'expand_chamber'),
           openSeats
         });
       }
@@ -364,7 +635,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             domain: 'crafting',
             chamberId: ch.id,
             slotIndex: slot.index,
-            basePriority: 86,
+            basePriority: getCaveJobPriority(cave, 'build_slot'),
             openSeats
           });
         }
@@ -395,7 +666,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             domain: slot.component === 'clayworks' && slot.inscribingFactId ? 'arcane' : 'crafting',
             chamberId: ch.id,
             slotIndex: slot.index,
-            basePriority: 82,
+            basePriority: getCaveJobPriority(cave, 'craft_slot'),
             openSeats,
             requiresShaman: slot.component === 'shaman_workshop' && livingShamans.length > 0
           });
@@ -414,7 +685,10 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             domain: 'herbology',
             chamberId: ch.id,
             slotIndex: slot.index,
-            basePriority: reserve.remainingDays < 2.0 ? 92 : 74,
+            basePriority:
+              reserve.remainingDays < 2.0
+                ? getCaveJobPriority(cave, 'farm_urgent')
+                : getCaveJobPriority(cave, 'tend_grub_farm'),
             openSeats
           });
         }
@@ -432,7 +706,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               domain: 'arcane',
               chamberId: ch.id,
               slotIndex: slot.index,
-              basePriority: 95,
+              basePriority: getCaveJobPriority(cave, 'self_awaken'),
               openSeats: 1
             });
           }
@@ -465,7 +739,9 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               domain: hasPendingStudy ? 'arcane' : 'nursing',
               chamberId: ch.id,
               slotIndex: slot.index,
-              basePriority: hasPendingStudy ? 90 : 78,
+              basePriority: hasPendingStudy
+                ? getCaveJobPriority(cave, 'workshop_study')
+                : getCaveJobPriority(cave, 'workshop_heal'),
               openSeats: 1,
               requiresShaman: true,
               requiresAuthoritativeShaman: mentorOnlyNeeded
@@ -490,7 +766,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               domain: 'arcane',
               chamberId: ch.id,
               slotIndex: slot.index,
-              basePriority: 68,
+              basePriority: getCaveJobPriority(cave, 'workshop_apprentice'),
               openSeats: 1,
               requiresGiftedWorker: true
             });
@@ -513,7 +789,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
                 domain: 'social',
                 chamberId: ch.id,
                 slotIndex: slot.index,
-                basePriority: 76,
+                basePriority: getCaveJobPriority(cave, 'convey_notion'),
                 openSeats: openSlots,
                 targetShamanId: shaman.id
               });
@@ -537,7 +813,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             domain: 'nursing',
             chamberId: ch.id,
             slotIndex: slot.index,
-            basePriority: 64,
+            basePriority: getCaveJobPriority(cave, 'tend_egg_nest'),
             openSeats
           });
         }
@@ -574,7 +850,7 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
       domain: 'social',
       chamberId: transfer.workshopChamberId,
       slotIndex: transfer.workshopSlotIndex,
-      basePriority: 85,
+      basePriority: getCaveJobPriority(cave, 'receive_notion'),
       openSeats: 1,
       requiredCritterId: transfer.shamanId
     });

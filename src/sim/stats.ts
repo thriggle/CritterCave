@@ -152,7 +152,9 @@ export function getEffectiveTrait(
   trait: TraitKey,
   cave?: Cave | null
 ): number {
-  let total = critter.traits[trait] ?? 5;
+  const baseTrait = critter.traits[trait] ?? 5;
+  const incDelta = critter.incubationTraitDeltas?.[trait] ?? 0;
+  let total = Math.max(1, Math.min(10, baseTrait + incDelta));
 
   for (const itemId of getEquippedItemIds(critter)) {
     const mods = getItemDef(itemId)?.statModifiers;

@@ -134,6 +134,7 @@ const SYSTEMIC_FACT_HOOKS: Record<string, string> = {
   cache: 'Day 1 Stone Cache Craft',
   foraging: 'Multi-Step Surface Foraging',
   brood_discipline: 'Colony & Per-Critter Breeding Toggles',
+  job_prioritization: 'Colony Job Priority Controls',
   shell_heraldry: 'Lineage Imprint & Scale-Cycle Reveal',
   shaman_regalia: 'Workshop Apprentice Seat & Totem Regalia',
   large_chambers: '3-Slot Large Chambers & Expansion',
