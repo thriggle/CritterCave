@@ -676,6 +676,7 @@ export interface RaiderUnit {
   carryCapacity: number;
   cargo: ItemInventory;
   stolenEggIds: string[];
+  stolenEggs?: Egg[];
   stunTicks: number;
   nettedTicks: number;
   location: {
@@ -713,6 +714,8 @@ export interface ActiveRaid {
   raidersDefeated: number;
   nextCombatTick: number;
   parleyed: boolean;
+  rallyChamberId?: string | null;
+  ralliedCritterIds?: string[];
   hitMarkers?: RaidHitMarker[];
 }
 

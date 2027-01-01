@@ -1,5 +1,6 @@
 import { COMPONENT_CATALOG } from '../data/components';
 import {
+  CLAYWORKS_INSCRIBE_COST,
   DEFAULT_MAX_NOTIONS,
   HUNGER_DRAIN_PER_TICK_ADULT,
   HUNGER_DRAIN_PER_TICK_HATCHLING,
@@ -7,7 +8,6 @@ import {
   RATION_HUNGER_RESTORE,
   TICKS_PER_DAY
 } from '../data/constants';
-import { getItemDef } from '../data/items';
 import { NOTION_CATALOG } from '../data/progression';
 import { t } from '../data/strings';
 import {
@@ -24,6 +24,13 @@ import {
 } from '../types/state';
 import { addLog } from './factory';
 import { findShortestPath } from './graph';
+import {
+  canCritterAdvanceApprenticeship,
+  hasRunnableCraftMaterials,
+  isShamanEligibleForNotionTransfer,
+  removeCritterFromRaidRallies,
+  removeNotionTransfers
+} from './invariants';
 import { assignCritterToTarget } from './logistics';
 import { dispatchSurfaceForage } from './missions';
 import { hasPendingWorkshopWork, promoteNotionToIdea } from './progression';
@@ -33,8 +40,7 @@ import {
   createDefaultJobDuties,
   getEffectiveDomainSkill,
   getEffectiveTrait,
-  hasRecognizableAuthority,
-  isMentallyGifted
+  hasRecognizableAuthority
 } from './stats';
 
 export type CaveJobKind =
@@ -62,6 +68,7 @@ export interface CaveJob {
   basePriority: number;
   openSeats: number;
   requiresShaman?: boolean;
+  requiresAuthoritativeShaman?: boolean;
   requiresGiftedWorker?: boolean;
   targetShamanId?: string;
   requiredCritterId?: string;
@@ -93,6 +100,14 @@ export function toggleCritterJobDuty(
   if (!ALL_JOB_DUTIES.includes(duty)) return false;
   const duties = ensureCritterJobDuties(critter);
   duties[duty] = !duties[duty];
+
+  // If defend duty was disabled, immediately drop this critter out of any active raid rally
+  if (duty === 'defend' && !duties.defend) {
+    removeCritterFromRaidRallies(state, critter.id, critter.caveId);
+    if (critter.activity === 'fighting') {
+      critter.activity = 'idle';
+    }
+  }
 
   // If an Auto-assigned critter just had their active duty disabled, release them back to idle
   if (!duties[duty] && !critter.assignment.pinned && critter.assignment.mode === 'chamber') {
@@ -170,19 +185,7 @@ function countStaffOnTarget(
 }
 
 function slotHasCraftMaterials(cave: Cave, slot: ChamberSlot): boolean {
-  if (slot.component === 'clayworks' && slot.inscribingFactId) {
-    return (
-      getItemCount(slot.deliveredMaterials, 'clay') + getItemCount(cave.stockpiles, 'clay') >= 2 &&
-      getItemCount(slot.deliveredMaterials, 'wood') + getItemCount(cave.stockpiles, 'wood') >= 1
-    );
-  }
-  if (!slot.craftingItemId || (slot.craftQueueCount ?? 0) <= 0) return false;
-  const itemDef = getItemDef(slot.craftingItemId);
-  if (!itemDef?.craftCost) return false;
-  return Object.entries(itemDef.craftCost).every(
-    ([matId, req]) =>
-      getItemCount(slot.deliveredMaterials, matId) + getItemCount(cave.stockpiles, matId) >= req
-  );
+  return hasRunnableCraftMaterials(cave, slot, CLAYWORKS_INSCRIBE_COST as Record<string, number>);
 }
 
 function getCaveNotionTransfers(cave: Cave): NotionTransfer[] {
@@ -199,10 +202,7 @@ export function cleanupStaleNotionTransfers(state: GameState, cave: Cave): void 
   const transfers = getCaveNotionTransfers(cave);
   if (transfers.length === 0) return;
 
-  const kept: NotionTransfer[] = [];
-  const dropped: NotionTransfer[] = [];
-
-  for (const t of transfers) {
+  removeNotionTransfers(state, cave, (t) => {
     const shaman = state.critters[t.shamanId];
     const submitter = state.critters[t.submitterId];
     const wsChamber = cave.chambers[t.workshopChamberId];
@@ -217,9 +217,7 @@ export function cleanupStaleNotionTransfers(state: GameState, cave: Cave): void 
     );
     const participantsValid = Boolean(
       shaman &&
-        shaman.needs.health > 0 &&
-        shaman.role === 'shaman' &&
-        shaman.caveId === cave.id &&
+        isShamanEligibleForNotionTransfer(cave, shaman, t.workshopChamberId, t.workshopSlotIndex) &&
         submitter &&
         submitter.needs.health > 0 &&
         submitter.caveId === cave.id
@@ -233,55 +231,8 @@ export function cleanupStaleNotionTransfers(state: GameState, cave: Cave): void 
         (shaman.notions?.length ?? 0) < (shaman.maxNotions ?? DEFAULT_MAX_NOTIONS)
     );
 
-    if (workshopValid && participantsValid && submitterHasNotion && shamanCanReceive) {
-      kept.push(t);
-    } else {
-      dropped.push(t);
-    }
-  }
-
-  if (dropped.length === 0) return;
-  cave.notionTransfers = kept;
-
-  for (const t of dropped) {
-    const submitter = state.critters[t.submitterId];
-    if (
-      submitter &&
-      submitter.needs.health > 0 &&
-      !kept.some((other) => other.submitterId === submitter.id)
-    ) {
-      if (submitter.activity === 'conveying_notion') {
-        submitter.activity = 'idle';
-      }
-      if (
-        submitter.assignment.mode === 'chamber' &&
-        !submitter.assignment.pinned &&
-        submitter.assignment.targetId === t.workshopChamberId &&
-        submitter.assignment.slotIndex === t.workshopSlotIndex
-      ) {
-        submitter.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
-      }
-    }
-
-    const shaman = state.critters[t.shamanId];
-    if (
-      shaman &&
-      shaman.needs.health > 0 &&
-      !kept.some((other) => other.shamanId === shaman.id)
-    ) {
-      if (shaman.activity === 'receiving_notion') {
-        shaman.activity = 'idle';
-      }
-      if (
-        shaman.assignment.mode === 'chamber' &&
-        !shaman.assignment.pinned &&
-        shaman.assignment.targetId === t.workshopChamberId &&
-        shaman.assignment.slotIndex === t.workshopSlotIndex
-      ) {
-        shaman.assignment = { mode: 'idle', targetId: null, slotIndex: null, pinned: false };
-      }
-    }
-  }
+    return !(workshopValid && participantsValid && submitterHasNotion && shamanCanReceive);
+  });
 }
 
 function findConveyableNotion(
@@ -487,9 +438,23 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
           }
         } else {
           const hasShamanHere = workStaff.some((w) => w.role === 'shaman');
+          const hasAuthoritativeShamanHere = workStaff.some(
+            (w) => w.role === 'shaman' && hasRecognizableAuthority(w)
+          );
           const hasApprenticeHere = workStaff.some((w) => w.role === 'worker');
+          const hasActiveApprenticeHere = workStaff.some((w) =>
+            canCritterAdvanceApprenticeship(cave, w)
+          );
+          const hasAnyAuthoritativeShaman = livingShamans.some((s) =>
+            hasRecognizableAuthority(s)
+          );
+          const mentorOnlyNeeded =
+            !hasPendingStudy &&
+            !hasInjuredPatients &&
+            hasActiveApprenticeHere &&
+            hasAnyAuthoritativeShaman;
 
-          if (!hasShamanHere && (hasPendingStudy || hasInjuredPatients || hasApprenticeHere)) {
+          if (!hasShamanHere && (hasPendingStudy || hasInjuredPatients || mentorOnlyNeeded)) {
             jobs.push({
               id: `job:workshop_mentor:${ch.id}:${slot.index}`,
               kind: hasPendingStudy ? 'workshop_study' : 'workshop_heal',
@@ -502,11 +467,21 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
               slotIndex: slot.index,
               basePriority: hasPendingStudy ? 90 : 78,
               openSeats: 1,
-              requiresShaman: true
+              requiresShaman: true,
+              requiresAuthoritativeShaman: mentorOnlyNeeded
             });
           }
 
-          if (hasRegaliaFact && hasShamanHere && !hasApprenticeHere && workStaff.length < compDef.maxWorkers) {
+          const hasEligibleApprentice = adults.some((w) =>
+            canCritterAdvanceApprenticeship(cave, w)
+          );
+          if (
+            hasRegaliaFact &&
+            hasAuthoritativeShamanHere &&
+            !hasApprenticeHere &&
+            hasEligibleApprentice &&
+            workStaff.length < compDef.maxWorkers
+          ) {
             jobs.push({
               id: `job:workshop_apprentice:${ch.id}:${slot.index}`,
               kind: 'workshop_apprentice',
@@ -521,8 +496,9 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
             });
           }
 
-          // Convey Notion jobs for each living Shaman with open contemplation slots
+          // Convey Notion jobs for each eligible living Shaman with open contemplation slots
           for (const shaman of livingShamans) {
+            if (!isShamanEligibleForNotionTransfer(cave, shaman, ch.id, slot.index)) continue;
             const activeForShaman = transfers.filter((t) => t.shamanId === shaman.id).length;
             const openSlots =
               (shaman.maxNotions ?? DEFAULT_MAX_NOTIONS) -
@@ -572,7 +548,16 @@ export function buildCaveJobBoard(state: GameState, cave: Cave): CaveJob[] {
   // 3. Receive Notion jobs for active reserved workshop transfers
   for (const transfer of transfers) {
     const shaman = state.critters[transfer.shamanId];
-    if (!shaman || shaman.needs.health <= 0 || shaman.role !== 'shaman') continue;
+    if (
+      !isShamanEligibleForNotionTransfer(
+        cave,
+        shaman,
+        transfer.workshopChamberId,
+        transfer.workshopSlotIndex
+      )
+    ) {
+      continue;
+    }
     const alreadyAssignedHere =
       shaman.assignment.mode === 'chamber' &&
       shaman.assignment.targetId === transfer.workshopChamberId &&
@@ -677,17 +662,19 @@ function releaseIdleAutoAssignments(state: GameState, cave: Cave, adults: Critte
       const slotStaff = countStaffOnTarget(adults, ch.id, slot.index).filter(
         (w) => !activeSubmitterIds.has(w.id)
       );
-      const hasApprentice = slotStaff.some((w) => w.role === 'worker');
+      const hasActiveApprentice = slotStaff.some((w) =>
+        canCritterAdvanceApprenticeship(cave, w)
+      );
 
       if (critter.role === 'shaman') {
-        if (!isCrafting && !hasStudy && !hasInjured && !hasApprentice) {
+        if (!isCrafting && !hasStudy && !hasInjured && !hasActiveApprentice) {
           assignCritterToTarget(state, critter.id, 'idle');
         }
-      } else if (critter.role === 'worker') {
+      } else if (critter.role === 'worker' && livingShamans.length > 0) {
         const hasMentor = slotStaff.some(
           (w) => w.role === 'shaman' && hasRecognizableAuthority(w)
         );
-        if (livingShamans.length > 0 && !hasMentor) {
+        if (!hasMentor || !canCritterAdvanceApprenticeship(cave, critter)) {
           assignCritterToTarget(state, critter.id, 'idle');
         }
       }
@@ -752,9 +739,8 @@ export function stepJobBoardAssignments(state: GameState): void {
             : undefined;
           if (
             !targetShaman ||
-            targetShaman.needs.health <= 0 ||
-            targetShaman.role !== 'shaman' ||
-            job.slotIndex === null
+            job.slotIndex === null ||
+            !isShamanEligibleForNotionTransfer(cave, targetShaman, job.chamberId, job.slotIndex)
           ) {
             break;
           }
@@ -797,11 +783,18 @@ export function stepJobBoardAssignments(state: GameState): void {
             }
             continue;
           } else {
+            if (
+              c.role === 'shaman' &&
+              transfers.some((t) => t.shamanId === c.id)
+            ) {
+              continue;
+            }
             const duties = ensureCritterJobDuties(c);
             if (!duties[job.duty]) continue;
 
             if (job.requiresShaman && c.role !== 'shaman') continue;
-            if (job.requiresGiftedWorker && (c.role !== 'worker' || !isMentallyGifted(c).gifted)) {
+            if (job.requiresAuthoritativeShaman && !hasRecognizableAuthority(c)) continue;
+            if (job.requiresGiftedWorker && !canCritterAdvanceApprenticeship(cave, c)) {
               continue;
             }
             if (job.kind === 'auto_forage' && c.needs.health < 70) {

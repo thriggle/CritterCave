@@ -1689,7 +1689,7 @@ function renderConnectionInspector(state: GameState, connId: string): string {
     })
     .join('');
 
-  const collapseCheck = canCollapseTunnel(cave, conn.id);
+  const collapseCheck = canCollapseTunnel(cave, conn.id, state);
   const installedNames = conn.enhancements
     .map((id) => ENHANCEMENT_CATALOG[id]?.name ?? id)
     .join(', ');
